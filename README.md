@@ -20,6 +20,6 @@ Windows 透明桌面用量小组件。显示本机 Codex 的今日、本月输�
 
 ## 构建与发布
 
-在 Windows PowerShell 中执行 `powershell -ExecutionPolicy Bypass -File build.ps1`，输出到 `dist`。修改 `src/version.txt` 后创建对应 `vX.Y.Z` 标签并推送，GitHub Actions 会构建安装包、便携包和 SHA-256 校验文件，并发布 Release。版本号必须与标签一致。
+在 Windows PowerShell 中执行 `powershell -ExecutionPolicy Bypass -File build.ps1`，输出到 `dist`。后续版本请修改 `src/version.txt`，重新构建，并把安装包、便携包和校验文件上传到相应版本的 GitHub Release。
 
 MIT License。
