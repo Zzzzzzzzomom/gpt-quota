@@ -21,8 +21,10 @@ try {
     New-Item -ItemType Directory $temp | Out-Null
     try {
         $installer = Join-Path $temp 'GPT-quota-Setup.exe'
-        Invoke-WebRequest $asset.browser_download_url -Headers $headers -OutFile $installer -TimeoutSec 120
-        $manifest = (Invoke-WebRequest $checksum.browser_download_url -Headers $headers -UseBasicParsing -TimeoutSec 30).Content
+        Invoke-WebRequest $asset.browser_download_url -Headers $headers -UseBasicParsing -OutFile $installer -TimeoutSec 120
+        $checksumFile = Join-Path $temp 'SHA256SUMS.txt'
+        Invoke-WebRequest $checksum.browser_download_url -Headers $headers -UseBasicParsing -OutFile $checksumFile -TimeoutSec 30
+        $manifest = [IO.File]::ReadAllText($checksumFile, [Text.Encoding]::UTF8)
         $match = [regex]::Match($manifest, '(?im)^([a-f0-9]{64})\s+\*?GPT-quota-Setup\.exe\s*$')
         if (!$match.Success -or (Get-FileHash $installer -Algorithm SHA256).Hash -ne $match.Groups[1].Value) { throw '下载校验失败，请重新检查更新。' }
         $setup = Start-Process $installer -ArgumentList '--silent' -PassThru
@@ -42,3 +44,4 @@ public static class QuotaClose {
 } catch {
     if ($Interactive) { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'GPT quota 更新') }
 } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+
