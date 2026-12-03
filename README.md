@@ -1,0 +1,25 @@
+# GPT quota
+
+Windows 透明桌面用量小组件。显示本机 Codex 的今日、本月输入和输出 token，以及日志中最近记录的额度和重置时间。
+
+## 下载与安装
+
+在 [Releases](https://github.com/Zzzzzzzzomom/gpt-quota/releases/latest) 下载 `GPT-quota-Setup.exe`，双击安装。安装到当前用户的 `%LOCALAPPDATA%\GPT quota`，无需管理员权限，可从开始菜单启动，在 Windows「已安装的应用」中卸载。也提供便携 ZIP，解压后运行 `GPT quota.exe`。
+
+支持 Windows 10/11、Windows PowerShell 5.1 和 .NET Framework 4.x。安装包尚未代码签名，Windows 可能显示发布者未知。
+
+## 使用
+
+拖动顶部标题移动小窗。右键标题可以检查更新或关闭。窗口背景透明、无边框、无任务栏按钮，其他软件可以覆盖它。启动入口会同时尝试打开本机的 ChatGPT/Codex Windows 应用。
+
+启动时自动检查 GitHub 最新正式 Release，发现新版本后询问是否下载安装，校验 SHA-256 后替换并重启。便携版更新会转为当前用户安装版。通过右键菜单可手动检查更新。
+
+统计读取 `%USERPROFILE%\.codex\sessions`，设置 `CODEX_HOME` 时使用其 `sessions` 子目录。日期以电脑本地时间为准，每分钟刷新。本月指自然月，输入包含日志提供的缓存输入。删除日志、更换电脑和云端任务会影响覆盖范围。ChatGPT 订阅额度通过底部官方页面入口查看。额度百分比是日志快照，附有记录时间。
+
+本机用量和对话不会上传。更新检查会连接 GitHub。软件与 OpenAI 无隶属关系。
+
+## 构建与发布
+
+在 Windows PowerShell 中执行 `powershell -ExecutionPolicy Bypass -File build.ps1`，输出到 `dist`。修改 `src/version.txt` 后创建对应 `vX.Y.Z` 标签并推送，GitHub Actions 会构建安装包、便携包和 SHA-256 校验文件，并发布 Release。版本号必须与标签一致。
+
+MIT License。
