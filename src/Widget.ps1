@@ -139,13 +139,35 @@ public sealed class WidgetLink : Button
     $heading.Add_MouseUp({ param($sender, $event) $sender.Capture = $false })
 
     $widgetMenu = [Windows.Forms.ContextMenuStrip]::new()
+    $toggleItem = $widgetMenu.Items.Add('隐藏小窗')
+    $toggleItem.Add_Click({
+        if ($window.Visible) {
+            $window.Hide()
+        } else {
+            $window.Show()
+            $window.Activate()
+        }
+    })
+    $window.Add_VisibleChanged({
+        $toggleItem.Text = if ($window.Visible) { '隐藏小窗' } else { '显示小窗' }
+    })
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '" -Interactive')
     })
-    $closeItem = $widgetMenu.Items.Add('关闭小窗')
+    $closeItem = $widgetMenu.Items.Add('退出 GPT quota')
     $closeItem.Add_Click({ $window.Close() })
     $heading.ContextMenuStrip = $widgetMenu
+
+    $trayIcon = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $PSScriptRoot 'GPT quota.exe'))
+    $tray = [Windows.Forms.NotifyIcon]::new()
+    $tray.Icon = $trayIcon
+    $tray.Text = 'GPT quota'
+    $tray.ContextMenuStrip = $widgetMenu
+    $tray.Add_MouseDoubleClick({
+        param($sender, $event)
+        if ($event.Button -eq [Windows.Forms.MouseButtons]::Left) { $toggleItem.PerformClick() }
+    })
     $totalLabel = New-WidgetLabel '—' 18 41 324 51 29 $window.ForeColor Bold
     $details = New-WidgetLabel '正在读取本机记录…' 20 97 320 26 10 $muted
     $monthLabel = New-WidgetLabel '本月累计  —' 20 133 320 30 13 $window.ForeColor Bold
@@ -235,12 +257,20 @@ public sealed class WidgetLink : Button
     })
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '"')
     $timer.Start()
-    [void]$window.ShowDialog()
+    try {
+        $tray.Visible = $true
+        [Windows.Forms.Application]::Run($window)
+    } finally {
+        $tray.Visible = $false
+        $tray.Dispose()
+        $trayIcon.Dispose()
+    }
     $timer.Dispose()
     if ($state.Worker) { $state.Worker.Dispose() }
     $widgetMenu.Dispose()
     $window.Dispose()
 } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+
 
 
 
