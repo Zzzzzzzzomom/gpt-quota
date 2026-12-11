@@ -99,8 +99,8 @@ final class MenuBar: NSObject, NSApplicationDelegate {
     private var refreshing = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        status.button?.title = "GPT quota"
-        status.button?.toolTip = "GPT quota · Codex 用量"
+        status.button?.title = "Codex Quota"
+        status.button?.toolTip = "Codex Quota · Codex 用量"
         status.menu = menu
         show(nil)
         refresh()
@@ -146,7 +146,7 @@ final class MenuBar: NSObject, NSApplicationDelegate {
         refreshItem.target = self
         let releases = menu.addItem(withTitle: "查看 GitHub 版本", action: #selector(openReleases), keyEquivalent: "")
         releases.target = self
-        let quit = menu.addItem(withTitle: "退出 GPT quota", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = menu.addItem(withTitle: "退出 Codex Quota", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApplication.shared
     }
 

@@ -6,7 +6,7 @@ if [[ "$(uname -s)" != Darwin ]]; then
   exit 1
 fi
 out="$PWD/../dist/macos"
-app="$out/GPT quota.app"
+app="$out/Codex Quota.app"
 mkdir -p "$app/Contents/MacOS"
 work="$(mktemp -d)"
 trap 'rm -f "$work/arm64" "$work/x86_64"; rmdir "$work"' EXIT
@@ -21,5 +21,5 @@ cp Info.plist "$app/Contents/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 "$binary" --check
-ditto -c -k --keepParent "$app" "$out/GPT-quota-macOS-universal.zip"
-printf 'Built %s\n' "$out/GPT-quota-macOS-universal.zip"
+ditto -c -k --keepParent "$app" "$out/Codex-Quota-macOS-universal.zip"
+printf 'Built %s\n' "$out/Codex-Quota-macOS-universal.zip"
