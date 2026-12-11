@@ -96,7 +96,7 @@ public sealed class WidgetLink : Button
 }
 "@
     $window = New-Object Windows.Forms.Form
-    $window.Text = 'GPT quota'
+    $window.Text = 'Codex Quota'
     $window.ClientSize = [Drawing.Size]::new(360, 410)
     $window.FormBorderStyle = 'None'
     $window.ShowInTaskbar = $false
@@ -121,7 +121,7 @@ public sealed class WidgetLink : Button
         $label
     }
 
-    $heading = New-WidgetLabel 'GPT quota  /  今日 Token' 20 16 320 25 10 $muted Bold
+    $heading = New-WidgetLabel 'Codex Quota  /  今日 Token' 20 16 320 25 10 $muted Bold
     $heading.Cursor = [Windows.Forms.Cursors]::SizeAll
     $drag = @{ Offset = [Drawing.Size]::Empty }
     $heading.Add_MouseDown({
@@ -155,14 +155,14 @@ public sealed class WidgetLink : Button
     $updateItem.Add_Click({
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '" -Interactive')
     })
-    $closeItem = $widgetMenu.Items.Add('退出 GPT quota')
+    $closeItem = $widgetMenu.Items.Add('退出 Codex Quota')
     $closeItem.Add_Click({ $window.Close() })
     $heading.ContextMenuStrip = $widgetMenu
 
     $trayIcon = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $PSScriptRoot 'GPT quota.exe'))
     $tray = [Windows.Forms.NotifyIcon]::new()
     $tray.Icon = $trayIcon
-    $tray.Text = 'GPT quota'
+    $tray.Text = 'Codex Quota'
     $tray.ContextMenuStrip = $widgetMenu
     $tray.Add_MouseDoubleClick({
         param($sender, $event)

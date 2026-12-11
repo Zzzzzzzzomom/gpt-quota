@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -33,7 +33,7 @@ internal static class Setup
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "GPT quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "Codex Quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         finally { try { Directory.Delete(temp, true); } catch (IOException) { } }

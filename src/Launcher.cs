@@ -31,7 +31,7 @@ internal static class Launcher
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "GPT quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "Codex Quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

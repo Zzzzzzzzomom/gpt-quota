@@ -10,13 +10,13 @@ try {
     $current = [version](Get-Content (Join-Path $PSScriptRoot 'version.txt') -Raw).Trim()
     $next = [version]$release.tag_name.TrimStart('v')
     if ($next -le $current) {
-        if ($Interactive) { [void][Windows.Forms.MessageBox]::Show('已经是最新版本。', 'GPT quota') }
+        if ($Interactive) { [void][Windows.Forms.MessageBox]::Show('已经是最新版本。', 'Codex Quota') }
         return
     }
     $asset = @($release.assets | Where-Object name -eq 'GPT-quota-Setup.exe')[0]
     $checksum = @($release.assets | Where-Object name -eq 'SHA256SUMS.txt')[0]
     if (!$asset -or !$checksum) { throw '此版本缺少完整的安装文件。' }
-    if ([Windows.Forms.MessageBox]::Show("发现新版本 $next，是否下载安装？", 'GPT quota', 'YesNo', 'Information') -ne 'Yes') { return }
+    if ([Windows.Forms.MessageBox]::Show("发现新版本 $next，是否下载安装？", 'Codex Quota', 'YesNo', 'Information') -ne 'Yes') { return }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('GPT-quota-update-' + [guid]::NewGuid())
     New-Item -ItemType Directory $temp | Out-Null
     try {
@@ -36,12 +36,12 @@ public static class QuotaClose {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 }
 "@
-        $handle = [QuotaClose]::FindWindow($null, 'GPT quota')
+        $handle = [QuotaClose]::FindWindow($null, 'Codex Quota')
         if ($handle -ne [IntPtr]::Zero) { [void][QuotaClose]::PostMessage($handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
         $setup.WaitForExit()
         if ($setup.ExitCode -ne 0) { throw '安装失败，请从 GitHub Releases 重新下载安装包。' }
     } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
 } catch {
-    if ($Interactive) { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'GPT quota 更新') }
+    if ($Interactive) { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Codex Quota 更新') }
 } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
 
