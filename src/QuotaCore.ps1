@@ -35,37 +35,66 @@ function Get-MuseQuotaPath {
     return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-muse-quota.json'
 }
 
-# First-run guide shown once per user. The marker lives next to the cache
-# and sync file so portable and installed builds share the same state.
-function Get-FirstRunMarkerPath {
-    param([string]$MarkerPath)
-    if ($MarkerPath) { return $MarkerPath }
-    if ($env:GPT_QUOTA_FIRST_RUN_PATH) { return $env:GPT_QUOTA_FIRST_RUN_PATH }
+# User settings (topmost choice, first-run guide seen) in one JSON file
+# next to the cache and sync file, so portable and installed builds share
+# the same state. Missing or corrupt settings fall back to defaults.
+function Get-QuotaSettingsPath {
+    param([string]$SettingsPath)
+    if ($SettingsPath) { return $SettingsPath }
+    if ($env:GPT_QUOTA_SETTINGS_PATH) { return $env:GPT_QUOTA_SETTINGS_PATH }
     if ($env:LOCALAPPDATA) {
-        return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'first-run-done.txt'
+        return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'settings.json'
     }
-    return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-first-run-done.txt'
+    return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-settings.json'
 }
 
-function Test-FirstRun {
-    param([string]$MarkerPath)
-    return !(Test-Path -LiteralPath (Get-FirstRunMarkerPath $MarkerPath))
-}
-
-# Best effort: a failed marker write just shows the guide again next start.
-function Set-FirstRunDone {
-    param([string]$MarkerPath)
+function Get-QuotaSettings {
+    param([string]$SettingsPath)
+    $settings = [pscustomobject][ordered]@{ TopMost = $false; FirstRunDone = $false }
     try {
-        $path = Get-FirstRunMarkerPath $MarkerPath
+        $path = Get-QuotaSettingsPath $SettingsPath
+        if (!(Test-Path -LiteralPath $path)) { return $settings }
+        $data = ConvertFrom-Json ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)) -ErrorAction Stop
+        if (!$data -or $data -is [string] -or $data -is [array]) { return $settings }
+        if ($data.topmost -is [bool]) { $settings.TopMost = $data.topmost }
+        if ($data.first_run_done -is [bool]) { $settings.FirstRunDone = $data.first_run_done }
+        return $settings
+    } catch {
+        return $settings
+    }
+}
+
+# Best effort: a failed write keeps the in-memory choice for this run and
+# the guide simply shows again next start.
+function Save-QuotaSettings {
+    param($Settings, [string]$SettingsPath)
+    try {
+        $path = Get-QuotaSettingsPath $SettingsPath
         $dir = Split-Path -Parent $path
         if ($dir -and !(Test-Path -LiteralPath $dir)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
         }
-        [IO.File]::WriteAllText($path, [datetimeoffset]::Now.ToString('o'), [Text.UTF8Encoding]::new($false))
+        $data = [ordered]@{
+            topmost = [bool]$Settings.TopMost
+            first_run_done = [bool]$Settings.FirstRunDone
+        }
+        [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
         return $true
     } catch {
         return $false
     }
+}
+
+function Test-FirstRun {
+    param([string]$SettingsPath)
+    return !(Get-QuotaSettings $SettingsPath).FirstRunDone
+}
+
+function Set-FirstRunDone {
+    param([string]$SettingsPath)
+    $settings = Get-QuotaSettings $SettingsPath
+    $settings.FirstRunDone = $true
+    return Save-QuotaSettings $settings $SettingsPath
 }
 
 function Get-QuotaGuideText {

@@ -469,17 +469,29 @@ try {
     Assert-True ($widgetText.Contains('已复制，去 Muse 粘贴发送并允许写入')) 'widget confirms copy in place'
     Assert-True ($widgetText.Contains("'使用说明'")) 'widget has guide menu item'
     Assert-True ($widgetText.Contains('Test-FirstRun')) 'widget checks first run on startup'
+    Assert-True ($widgetText.Contains('置顶显示')) 'widget has topmost menu item'
+    Assert-True ($widgetText.Contains('$window.TopMost = [bool]$settings.TopMost')) 'widget applies saved topmost'
 
     # First-run guide: text sections and one-time marker.
     $guideText = Get-QuotaGuideText
     foreach ($section in '自动识别', 'Codex', 'Muse', '复制 Muse 同步指令', '每 30 分钟', '不会开机自启', '不会自动打开 ChatGPT') {
         Assert-True ($guideText.Contains($section)) "guide mentions $section"
     }
-    $marker = Join-Path $f8.Dir 'first-run-done.txt'
-    Assert-True (Test-FirstRun $marker) 'first run when marker missing'
-    Assert-True (Set-FirstRunDone $marker) 'marker write succeeds'
-    Assert-True (!(Test-FirstRun $marker)) 'no guide after marker written'
-    Assert-True ((Get-FirstRunMarkerPath) -like '*first-run-done.txt') 'marker path name'
+    $settingsFile = Join-Path $f8.Dir 'settings.json'
+    Assert-True (Test-FirstRun $settingsFile) 'first run when settings missing'
+    Assert-True (!(Get-QuotaSettings $settingsFile).TopMost) 'topmost defaults off'
+    Assert-True (Set-FirstRunDone $settingsFile) 'settings write succeeds'
+    Assert-True (!(Test-FirstRun $settingsFile)) 'no guide after first run done'
+    Assert-True ((Get-QuotaSettingsPath) -like '*settings.json') 'settings path name'
+    $saved = Get-QuotaSettings $settingsFile
+    $saved.TopMost = $true
+    Assert-True (Save-QuotaSettings $saved $settingsFile) 'topmost save succeeds'
+    $reloaded = Get-QuotaSettings $settingsFile
+    Assert-True $reloaded.TopMost 'topmost persists across restart'
+    Assert-True $reloaded.FirstRunDone 'first-run flag kept when saving topmost'
+    [IO.File]::WriteAllText($settingsFile, 'corrupt{{{', [Text.UTF8Encoding]::new($false))
+    $defaults = Get-QuotaSettings $settingsFile
+    Assert-True (!$defaults.TopMost -and !$defaults.FirstRunDone) 'corrupt settings fall back to defaults'
 
     # Sync prompt the user pastes to their own Muse.
     $syncPrompt = Get-MuseSyncPrompt

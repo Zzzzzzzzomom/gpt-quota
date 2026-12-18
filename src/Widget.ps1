@@ -74,7 +74,8 @@ public sealed class WidgetLink : Button
     $window.ClientSize = [Drawing.Size]::new(360, 410)
     $window.FormBorderStyle = 'None'
     $window.ShowInTaskbar = $false
-    $window.TopMost = $false
+    $settings = Get-QuotaSettings
+    $window.TopMost = [bool]$settings.TopMost
     $window.StartPosition = 'Manual'
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $window.Location = [Drawing.Point]::new(($area.Right - $window.Width - 24), ($area.Top + 24))
@@ -145,6 +146,14 @@ public sealed class WidgetLink : Button
     $copySyncItem.Add_Click({ Copy-MuseSyncPrompt })
     $guideItem = $widgetMenu.Items.Add('使用说明')
     $guideItem.Add_Click({ Show-QuotaGuide })
+    $topMostItem = $widgetMenu.Items.Add('置顶显示')
+    $topMostItem.Checked = [bool]$settings.TopMost
+    $topMostItem.Add_Click({
+        $settings.TopMost = !$settings.TopMost
+        $window.TopMost = [bool]$settings.TopMost
+        $topMostItem.Checked = [bool]$settings.TopMost
+        $null = Save-QuotaSettings $settings
+    })
     $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
@@ -263,7 +272,8 @@ public sealed class WidgetLink : Button
         $form.Controls.Add($okButton)
         $form.AcceptButton = $okButton
         $form.Add_FormClosed({
-            $null = Set-FirstRunDone
+            $settings.FirstRunDone = $true
+            $null = Save-QuotaSettings $settings
             $script:GuideForm = $null
         })
         $script:GuideForm = $form
