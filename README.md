@@ -22,6 +22,24 @@ Muse 额度在服务器端、本机没有可读的日志或接口，由 Muse 侧
 
 本机用量和对话不会上传。更新检查会连接 GitHub。软件与 OpenAI、Meta 无隶属关系。
 
+## 让你的 Muse 同步额度（Muse 页）
+
+Codex 页开箱即用；Muse 页需要你自己的 Muse 把额度同步到本机文件，小窗只负责读取显示。同步由你的 Muse 完成，别人（包括本软件作者）的 Muse 看不到你的额度，也不会把任何人的额度同步给你。
+
+前提：电脑已安装 Quota 和 Muse Windows 应用，并用你的账号登录 Muse（配对上这台电脑）。
+
+把下面这段话原样发给你的 Muse，它会帮你配好定时同步：
+
+```text
+请帮我把我的 Muse 额度定时同步到这台 Windows 电脑，供 Quota 小窗显示：
+每 30 分钟读取一次我的 Muse 用量（本周额度已用百分比、重置时间、额外 token 已用百分比与剩余量），
+写入文件 %LOCALAPPDATA%\GPT quota\muse-quota.json（单行 JSON，覆盖写入）：
+{"provider":"Muse","updated_at":<当前Unix秒>,"weekly_used_percent":<0-100数字>,"weekly_resets_at":<重置时间Unix秒>,"additional_tokens_remaining":<整数或null>,"additional_used_percent":<0-100数字或null>}
+电脑离线时跳过、不要打扰我；只写这一个文件，不读不改我电脑上其他文件。先立即同步一次让我确认小窗能显示。
+```
+
+字段说明：`weekly_used_percent` 为本周额度已用百分比（小窗显示剩余 = 100 − 已用）；`weekly_resets_at` 为重置时刻的 Unix 秒；`additional_tokens_remaining` 为额外 token 余额整数（没有则填 `null`）；`additional_used_percent` 为额外 token 已用百分比（没有则填 `null`）；`updated_at` 为本次同步时刻的 Unix 秒，小窗据此标注同步时间和数据新旧。文件缺失、损坏或字段不合法时小窗显示「暂无 Muse 额度数据，等待同步」，不会报错。换电脑时在新电脑装好 Quota 和 Muse 应用，再让你的 Muse 把新电脑加进同步名单即可；多台电脑可同时同步。
+
 ## 测试
 
 核心逻辑在 `src/QuotaCore.ps1`（不依赖 WinForms），`src/Widget.ps1` 只负责界面。运行测试（Windows PowerShell 5.1 或 PowerShell 7 均可，无需 Pester）：
