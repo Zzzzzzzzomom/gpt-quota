@@ -74,7 +74,8 @@ public sealed class WidgetLink : Button
     $window.ClientSize = [Drawing.Size]::new(360, 410)
     $window.FormBorderStyle = 'None'
     $window.ShowInTaskbar = $false
-    $window.TopMost = $false
+    $settings = Get-QuotaSettings
+    $window.TopMost = [bool]$settings.TopMost
     $window.StartPosition = 'Manual'
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $window.Location = [Drawing.Point]::new(($area.Right - $window.Width - 24), ($area.Top + 24))
@@ -92,6 +93,7 @@ public sealed class WidgetLink : Button
         Provider = 'Codex'
         Mode = 'Auto'
         LastForeground = [IntPtr]::Zero
+        LinkAction = 'None'
     }
     function New-WidgetLabel($caption, $x, $y, $width, $height, $size, $color, $style = 'Regular') {
         $label = [WidgetLabel]::new()
@@ -140,6 +142,18 @@ public sealed class WidgetLink : Button
     $codexItem.Add_Click({ Set-ProviderMode 'Codex' })
     $museItem = $widgetMenu.Items.Add('手动显示 Muse')
     $museItem.Add_Click({ Set-ProviderMode 'Muse' })
+    $copySyncItem = $widgetMenu.Items.Add('复制 Muse 同步指令')
+    $copySyncItem.Add_Click({ Copy-MuseSyncPrompt })
+    $guideItem = $widgetMenu.Items.Add('使用说明')
+    $guideItem.Add_Click({ Show-QuotaGuide })
+    $topMostItem = $widgetMenu.Items.Add('置顶显示')
+    $topMostItem.Checked = [bool]$settings.TopMost
+    $topMostItem.Add_Click({
+        $settings.TopMost = !$settings.TopMost
+        $window.TopMost = [bool]$settings.TopMost
+        $topMostItem.Checked = [bool]$settings.TopMost
+        $null = Save-QuotaSettings $settings
+    })
     $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
@@ -187,7 +201,11 @@ public sealed class WidgetLink : Button
     $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
     $usageLink.SetBounds(20, 378, 320, 24)
     $usageLink.Add_Click({
-        if ($state.Provider -eq 'Codex') { Start-Process 'https://chatgpt.com/#settings/Usage' }
+        if ($state.Provider -eq 'Codex') {
+            Start-Process 'https://chatgpt.com/#settings/Usage'
+        } elseif ($state.LinkAction -eq 'CopySyncPrompt') {
+            Copy-MuseSyncPrompt
+        }
     })
     $window.Controls.Add($usageLink)
 
@@ -195,6 +213,72 @@ public sealed class WidgetLink : Button
         $autoItem.Checked = ($state.Mode -eq 'Auto')
         $codexItem.Checked = ($state.Mode -eq 'Codex')
         $museItem.Checked = ($state.Mode -eq 'Muse')
+    }
+
+    function Copy-MuseSyncPrompt {
+        # Clipboard needs the STA UI thread, which the click handlers run
+        # on; another app may hold the clipboard briefly, so retry once.
+        try {
+            try {
+                [Windows.Forms.Clipboard]::SetText((Get-MuseSyncPrompt))
+            } catch {
+                Start-Sleep -Milliseconds 150
+                [Windows.Forms.Clipboard]::SetText((Get-MuseSyncPrompt))
+            }
+            if ($state.Provider -eq 'Muse') {
+                $usageLink.Text = '已复制，去 Muse 粘贴发送并允许写入'
+            }
+            $tray.ShowBalloonTip(3000, 'Quota', '同步指令已复制，去 Muse 粘贴发送并允许写入', [Windows.Forms.ToolTipIcon]::Info)
+            return $true
+        } catch {
+            if ($state.Provider -eq 'Muse') {
+                $usageLink.Text = '复制失败，请再点一次重试'
+            }
+            $tray.ShowBalloonTip(3000, 'Quota', '复制失败，请再试一次', [Windows.Forms.ToolTipIcon]::Warning)
+            return $false
+        }
+    }
+
+    $script:GuideForm = $null
+    function Show-QuotaGuide {
+        # Non-modal: the widget keeps showing and refreshing behind it.
+        if ($script:GuideForm -and !$script:GuideForm.IsDisposed) {
+            $script:GuideForm.Activate()
+            return
+        }
+        $form = [Windows.Forms.Form]::new()
+        $form.Text = 'Quota 使用说明'
+        $form.ClientSize = [Drawing.Size]::new(520, 560)
+        $form.StartPosition = 'CenterScreen'
+        $form.MinimizeBox = $false
+        $form.MaximizeBox = $false
+        $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
+        $label = [Windows.Forms.Label]::new()
+        $label.Text = Get-QuotaGuideText
+        $label.SetBounds(24, 20, 472, 460)
+        $label.AutoSize = $false
+        $form.Controls.Add($label)
+        $copyButton = [Windows.Forms.Button]::new()
+        $copyButton.Text = '复制 Muse 同步指令'
+        $copyButton.SetBounds(24, 492, 220, 40)
+        $copyButton.Add_Click({
+            if (Copy-MuseSyncPrompt) { $copyButton.Text = '已复制，去 Muse 粘贴' }
+        })
+        $form.Controls.Add($copyButton)
+        $okButton = [Windows.Forms.Button]::new()
+        $okButton.Text = '知道了'
+        $okButton.SetBounds(372, 492, 124, 40)
+        $okButton.Add_Click({ $form.Close() })
+        $form.Controls.Add($okButton)
+        $form.AcceptButton = $okButton
+        $form.Add_FormClosed({
+            $settings.FirstRunDone = $true
+            $null = Save-QuotaSettings $settings
+            $script:GuideForm = $null
+        })
+        $script:GuideForm = $form
+        $form.Show()
+        $form.Activate()
     }
 
     function Set-QuotaRowDisplay {
@@ -226,8 +310,9 @@ public sealed class WidgetLink : Button
             $monthDetails.Text = '正在读取…'
             Set-QuotaRowDisplay $quotaRows[0] '等待额度记录' '' $null 'Green' $false
             Set-QuotaRowDisplay $quotaRows[1] '额外 Token  ·  等待记录' '' $null 'Green' $false
-            $usageLink.Text = '等待 Muse 同步额度'
-            $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+            $usageLink.Text = '点此复制同步指令，粘贴给你的 Muse'
+            $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+            $state.LinkAction = 'CopySyncPrompt'
         } else {
             $heading.Text = 'Quota  /  Codex 今日 Token'
             $quotaHeading.Text = 'Codex 剩余额度'
@@ -238,6 +323,7 @@ public sealed class WidgetLink : Button
             Set-QuotaRowDisplay $quotaRows[1] '等待额度记录' '' $null 'Green' $false
             $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
             $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+            $state.LinkAction = 'None'
         }
     }
 
@@ -308,7 +394,12 @@ public sealed class WidgetLink : Button
                         Set-QuotaRowDisplay $quotaRows[1] $display.AdditionalCaption $display.AdditionalResetText $display.AdditionalRemaining $display.AdditionalColorName $false
                         $recordLabel.Text = $display.RecordText
                         $usageLink.Text = $display.LinkText
-                        $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+                        $state.LinkAction = $display.LinkAction
+                        $usageLink.Cursor = if ($display.LinkAction -eq 'CopySyncPrompt') {
+                            [Windows.Forms.Cursors]::Hand
+                        } else {
+                            [Windows.Forms.Cursors]::Default
+                        }
                         $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                     } else {
                         $heading.Text = 'Quota  /  Codex 今日 Token'
@@ -341,6 +432,7 @@ public sealed class WidgetLink : Button
                         }
                         $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
                         $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+                        $state.LinkAction = 'None'
                         $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                     }
                 } catch {
@@ -367,6 +459,7 @@ public sealed class WidgetLink : Button
     $timer.Start()
     try {
         $tray.Visible = $true
+        if (Test-FirstRun) { Show-QuotaGuide }
         [Windows.Forms.Application]::Run($window)
     } finally {
         $tray.Visible = $false

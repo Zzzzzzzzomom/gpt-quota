@@ -35,6 +35,86 @@ function Get-MuseQuotaPath {
     return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-muse-quota.json'
 }
 
+# User settings (topmost choice, first-run guide seen) in one JSON file
+# next to the cache and sync file, so portable and installed builds share
+# the same state. Missing or corrupt settings fall back to defaults.
+function Get-QuotaSettingsPath {
+    param([string]$SettingsPath)
+    if ($SettingsPath) { return $SettingsPath }
+    if ($env:GPT_QUOTA_SETTINGS_PATH) { return $env:GPT_QUOTA_SETTINGS_PATH }
+    if ($env:LOCALAPPDATA) {
+        return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'settings.json'
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-settings.json'
+}
+
+function Get-QuotaSettings {
+    param([string]$SettingsPath)
+    $settings = [pscustomobject][ordered]@{ TopMost = $false; FirstRunDone = $false }
+    try {
+        $path = Get-QuotaSettingsPath $SettingsPath
+        if (!(Test-Path -LiteralPath $path)) { return $settings }
+        $data = ConvertFrom-Json ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)) -ErrorAction Stop
+        if (!$data -or $data -is [string] -or $data -is [array]) { return $settings }
+        if ($data.topmost -is [bool]) { $settings.TopMost = $data.topmost }
+        if ($data.first_run_done -is [bool]) { $settings.FirstRunDone = $data.first_run_done }
+        return $settings
+    } catch {
+        return $settings
+    }
+}
+
+# Best effort: a failed write keeps the in-memory choice for this run and
+# the guide simply shows again next start.
+function Save-QuotaSettings {
+    param($Settings, [string]$SettingsPath)
+    try {
+        $path = Get-QuotaSettingsPath $SettingsPath
+        $dir = Split-Path -Parent $path
+        if ($dir -and !(Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $data = [ordered]@{
+            topmost = [bool]$Settings.TopMost
+            first_run_done = [bool]$Settings.FirstRunDone
+        }
+        [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Test-FirstRun {
+    param([string]$SettingsPath)
+    return !(Get-QuotaSettings $SettingsPath).FirstRunDone
+}
+
+function Set-FirstRunDone {
+    param([string]$SettingsPath)
+    $settings = Get-QuotaSettings $SettingsPath
+    $settings.FirstRunDone = $true
+    return Save-QuotaSettings $settings $SettingsPath
+}
+
+function Get-QuotaGuideText {
+    return @'
+欢迎使用 Quota
+
+【自动识别】
+小窗按前台软件自动切换：切到 Codex 显示今日/本月 token 与剩余额度；切到 Muse 显示本周剩余额度、重置倒计时和额外 token 余额；切到其他软件保持上次显示。
+
+【操作】
+拖动顶部标题移动小窗。右键托盘图标可以显示/隐藏小窗、手动锁定 Codex 或 Muse（或恢复自动识别）、复制 Muse 同步指令、打开本说明、检查更新或退出。
+
+【Muse 页需要同步】
+Muse 额度由你的 Muse 同步到本机后小窗才能显示。点下面「复制 Muse 同步指令」，粘贴给你的 Muse 并允许写入，之后每 30 分钟自动同步。Codex 页开箱即用，不需要这一步。
+
+【其他】
+启动时只打开小窗，不会自动打开 ChatGPT，也不会开机自启。
+'@
+}
+
 # Maps a foreground process to a provider, or $null when it is neither AI
 # app (the caller then keeps showing the previous provider). Matching is
 # deliberately tolerant because the Muse app's main process name is not
@@ -460,6 +540,19 @@ function Test-QuotaNumber {
     return ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal])
 }
 
+# Instruction text the user pastes to their own Muse so it syncs their
+# quota to the file above. The widget cannot read Muse quota itself and
+# cannot ask Muse for permission; this one paste is the whole setup.
+function Get-MuseSyncPrompt {
+    return @'
+请帮我把我的 Muse 额度定时同步到这台 Windows 电脑，供 Quota 小窗显示：
+每 30 分钟读取一次我的 Muse 用量（本周额度已用百分比、重置时间、额外 token 已用百分比与剩余量），
+写入文件 %LOCALAPPDATA%\GPT quota\muse-quota.json（单行 JSON，覆盖写入）：
+{"provider":"Muse","updated_at":<当前Unix秒>,"weekly_used_percent":<0-100数字>,"weekly_resets_at":<重置时间Unix秒>,"additional_tokens_remaining":<整数或null>,"additional_used_percent":<0-100数字或null>}
+电脑离线时跳过、不要打扰我；只写这一个文件，不读不改我电脑上其他文件。先立即同步一次让我确认小窗能显示。
+'@
+}
+
 # Muse quota lives server-side with no local log or API, so Muse syncs a
 # small JSON file to this PC and the widget only reads it:
 #   { "provider": "Muse", "updated_at": <unix seconds>,
@@ -561,7 +654,8 @@ function Format-MuseQuotaDisplay {
         AdditionalRemaining = $null
         AdditionalColorName = 'Green'
         RecordText = '暂无 Muse 额度数据，等待同步'
-        LinkText = '等待 Muse 同步额度'
+        LinkText = '点此复制同步指令，粘贴给你的 Muse'
+        LinkAction = 'CopySyncPrompt'
     }
     if (!$Data -or !$Data.HasData) { return $display }
 
@@ -604,6 +698,7 @@ function Format-MuseQuotaDisplay {
 
     $synced = [datetimeoffset]::FromUnixTimeSeconds([long]$Data.UpdatedAt).ToLocalTime()
     $display.LinkText = '额度由 Muse 同步 · {0:MM-dd HH:mm}' -f $synced
+    $display.LinkAction = 'None'
     $display.RecordText = ''
     if ($Data.IsStale) {
         $display.RecordText = '数据较旧 · 同步于 {0:MM-dd HH:mm}' -f $synced
