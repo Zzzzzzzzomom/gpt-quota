@@ -5,6 +5,7 @@
 - 提速：会话日志解析改为落盘增量缓存（`%LOCALAPPDATA%\GPT quota\usage-cache.json`）。未变化文件不重读，追加文件只解析新增字节，截断或替换后整文件重解析，缓存损坏自动重建；缓存只存时间戳、token 数和额度数字，不存对话内容。
 - 修显示：额度窗口按实际时长显示（周额度显示「7 天额度」而不是「168 小时额度」），两个额度行按窗口时长排序；重置行增加倒计时；剩余百分比取整（不足 1% 显示「<1%」）；剩余不超过 25% 进度条变橙、不超过 10% 变红。
 - 启动时只打开小窗，不再自动打开 ChatGPT/Codex 应用。
+- 多 AI 软件识别：按前台软件自动切换显示，切到 Codex 显示 Codex Quota（今日/本月 token + 额度），切到 Muse 显示 Muse Quota（本周剩余额度大数字 + 重置倒计时 + 额外 token 余额），切到其他软件保持上次显示；托盘菜单可手动锁定 Codex/Muse 或恢复自动识别。Muse 额度由 Muse 侧同步到 `%LOCALAPPDATA%\GPT quota\muse-quota.json` 后由小窗只读显示并标注同步时间，文件缺失/损坏时显示等待同步。
 - 核心逻辑抽到 `src/QuotaCore.ps1`（无 WinForms 依赖），新增 `tests/Run-Tests.ps1` 纯 PowerShell 测试；账号额度查询的客户端版本改为读取 `src/version.txt`，不再写死。
 
 ## 1.1.3

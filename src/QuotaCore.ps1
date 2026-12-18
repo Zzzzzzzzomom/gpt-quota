@@ -2,8 +2,8 @@
 # quota lookup, and quota display formatting.
 # Formatting and cache functions are provider-agnostic. Provider-specific
 # pieces (session log format, account lookup, default paths) are named after
-# their provider (currently only Codex) so another AI tool can plug in as a
-# second provider without changing the generic layer or the cache format:
+# their provider (Codex session logs, Muse synced quota file) so providers
+# plug in without changing the generic layer or the cache format:
 # cache entries carry a provider tag and one provider's refresh never
 # prunes another provider's entries.
 # This file must not reference WinForms so it can be tested without a UI.
@@ -23,6 +23,68 @@ function Get-QuotaCachePath {
         return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'usage-cache.json'
     }
     return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-usage-cache.json'
+}
+
+function Get-MuseQuotaPath {
+    param([string]$MusePath)
+    if ($MusePath) { return $MusePath }
+    if ($env:GPT_QUOTA_MUSE_PATH) { return $env:GPT_QUOTA_MUSE_PATH }
+    if ($env:LOCALAPPDATA) {
+        return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'muse-quota.json'
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-muse-quota.json'
+}
+
+# Maps a foreground process to a provider, or $null when it is neither AI
+# app (the caller then keeps showing the previous provider). Matching is
+# deliberately tolerant because the Muse app's main process name is not
+# confirmed: name prefix or a Muse directory segment in the path both count.
+# Browsers and the widget's own PowerShell host never match, so reading
+# Muse in a browser tab does not flip the widget.
+function Get-ProviderForProcess {
+    param(
+        [string]$Name,
+        [string]$Path
+    )
+    $processName = ''
+    if ($Name) {
+        $processName = $Name.Trim()
+        if ($processName -match '\.exe$') { $processName = $processName.Substring(0, $processName.Length - 4) }
+    }
+    if ($processName -in 'chrome', 'msedge', 'firefox', 'powershell', 'pwsh', 'GPT quota') { return $null }
+    if ($processName -eq 'ChatGPT' -or $processName -eq 'codex') { return 'Codex' }
+    if ($processName -match '(^|[\s\.\-_])Muse($|[\s\.\-_])') { return 'Muse' }
+    if ($Path) {
+        if ($Path -match 'OpenAI\.Codex') { return 'Codex' }
+        if ($Path -match '(^|[\\/])Muse([\\/]|$)') { return 'Muse' }
+    }
+    return $null
+}
+
+function Format-TokenCount {
+    param($Tokens)
+    if ($null -eq $Tokens) { return '—' }
+    try { $value = [double]$Tokens } catch { return '—' }
+    if ([double]::IsNaN($value) -or $value -lt 0) { return '—' }
+    $units = @(@(1000000000.0, 'B'), @(1000000.0, 'M'), @(1000.0, 'K'))
+    for ($index = 0; $index -lt $units.Count; $index++) {
+        $unit = $units[$index]
+        if ($value -ge $unit[0]) {
+            $scaled = $value / $unit[0]
+            if ($scaled -ge 100) { $rounded = [Math]::Round($scaled, 0, [MidpointRounding]::AwayFromZero) }
+            else { $rounded = [Math]::Round($scaled, 1, [MidpointRounding]::AwayFromZero) }
+            if ($rounded -ge 1000 -and $index -gt 0) {
+                # 999999 tokens is 1M, not 1000K.
+                $promoted = [Math]::Round($value / $units[$index - 1][0], 1, [MidpointRounding]::AwayFromZero)
+                $text = ('{0:0.0}' -f $promoted).TrimEnd('0').TrimEnd('.')
+                return $text + $units[$index - 1][1]
+            }
+            if ($scaled -ge 100) { $text = '{0:0}' -f $rounded }
+            else { $text = ('{0:0.0}' -f $rounded).TrimEnd('0').TrimEnd('.') }
+            return $text + $unit[1]
+        }
+    }
+    return '{0:N0}' -f [long][Math]::Round($value, 0, [MidpointRounding]::AwayFromZero)
 }
 
 function Get-QuotaVersion {
@@ -393,16 +455,175 @@ function Read-CodexSessionSegment {
     }
 }
 
+function Test-QuotaNumber {
+    param($Value)
+    return ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal])
+}
+
+# Muse quota lives server-side with no local log or API, so Muse syncs a
+# small JSON file to this PC and the widget only reads it:
+#   { "provider": "Muse", "updated_at": <unix seconds>,
+#     "weekly_used_percent": <0-100>, "weekly_resets_at": <unix seconds>,
+#     "additional_tokens_remaining": <integer or null>,
+#     "additional_used_percent": <0-100 or null> }
+# A missing, corrupt, or invalid file is a no-data state, never an error.
+# Stale data is still returned; the UI labels it with its sync time.
+function Read-MuseUsage {
+    param(
+        [string]$MusePath,
+        [datetimeoffset]$Now = [datetimeoffset]::Now
+    )
+    $result = [pscustomobject][ordered]@{
+        Provider = 'Muse'
+        Source = 'None'
+        Input = 0L
+        Output = 0L
+        Events = 0
+        MonthInput = 0L
+        MonthOutput = 0L
+        Limits = $null
+        Observed = [datetimeoffset]::MinValue.ToString('o')
+        HasData = $false
+        IsStale = $false
+        UpdatedAt = $null
+        WeeklyUsedPercent = $null
+        WeeklyResetsAt = $null
+        AdditionalTokensRemaining = $null
+        AdditionalUsedPercent = $null
+    }
+    try {
+        $path = Get-MuseQuotaPath $MusePath
+        if (!(Test-Path -LiteralPath $path)) { return $result }
+        $data = ConvertFrom-Json ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)) -ErrorAction Stop
+        if (!$data -or $data -is [string] -or $data -is [array]) { return $result }
+        if ($null -ne $data.provider -and [string]$data.provider -ne 'Muse') { return $result }
+        if (!(Test-QuotaNumber $data.updated_at) -or [double]$data.updated_at -le 0) { return $result }
+        if (!(Test-QuotaNumber $data.weekly_used_percent)) { return $result }
+        $weeklyUsed = [double]$data.weekly_used_percent
+        if ($weeklyUsed -lt 0 -or $weeklyUsed -gt 100) { return $result }
+        if (!(Test-QuotaNumber $data.weekly_resets_at) -or [double]$data.weekly_resets_at -le 0) { return $result }
+        $additionalRemaining = $null
+        if ($null -ne $data.additional_tokens_remaining) {
+            if (!(Test-QuotaNumber $data.additional_tokens_remaining) -or [double]$data.additional_tokens_remaining -lt 0) { return $result }
+            $additionalRemaining = [long][Math]::Round([double]$data.additional_tokens_remaining, 0, [MidpointRounding]::AwayFromZero)
+        }
+        $additionalUsed = $null
+        if ($null -ne $data.additional_used_percent) {
+            if (!(Test-QuotaNumber $data.additional_used_percent)) { return $result }
+            $additionalUsed = [double]$data.additional_used_percent
+            if ($additionalUsed -lt 0 -or $additionalUsed -gt 100) { return $result }
+        }
+        $updatedAt = [long][Math]::Round([double]$data.updated_at, 0, [MidpointRounding]::AwayFromZero)
+        $resetsAt = [long][Math]::Round([double]$data.weekly_resets_at, 0, [MidpointRounding]::AwayFromZero)
+        $result.Source = 'Sync'
+        $result.HasData = $true
+        $result.UpdatedAt = $updatedAt
+        $result.WeeklyUsedPercent = $weeklyUsed
+        $result.WeeklyResetsAt = $resetsAt
+        $result.AdditionalTokensRemaining = $additionalRemaining
+        $result.AdditionalUsedPercent = $additionalUsed
+        $result.Limits = [pscustomobject]@{
+            primary = [pscustomobject]@{
+                used_percent = $weeklyUsed
+                window_minutes = 10080
+                resets_at = $resetsAt
+            }
+        }
+        $result.Observed = [datetimeoffset]::FromUnixTimeSeconds($updatedAt).ToString('o')
+        $result.IsStale = ($Now - [datetimeoffset]::FromUnixTimeSeconds($updatedAt)).TotalMinutes -gt 30
+        return $result
+    } catch {
+        return $result
+    }
+}
+
+# Pure display model for the Muse page so the layout text is testable
+# without WinForms. Widget.ps1 only copies these strings into controls.
+function Format-MuseQuotaDisplay {
+    param(
+        $Data,
+        [datetimeoffset]$Now = [datetimeoffset]::Now
+    )
+    $display = [pscustomobject][ordered]@{
+        Heading = 'Muse Quota  /  本周额度'
+        QuotaHeading = 'Muse 剩余额度'
+        TotalText = '—'
+        DetailsText = '暂无 Muse 额度数据，等待同步'
+        MonthLabel = '额外 Token  —'
+        MonthDetails = '等待同步'
+        WeeklyCaption = '暂无额度记录'
+        WeeklyResetText = ''
+        WeeklyRemaining = $null
+        WeeklyColorName = 'Green'
+        WeeklyExpired = $false
+        AdditionalCaption = '额外 Token  ·  暂无记录'
+        AdditionalResetText = ''
+        AdditionalRemaining = $null
+        AdditionalColorName = 'Green'
+        RecordText = '暂无 Muse 额度数据，等待同步'
+        LinkText = '等待 Muse 同步额度'
+    }
+    if (!$Data -or !$Data.HasData) { return $display }
+
+    $remaining = [Math]::Min(100.0, [Math]::Max(0.0, 100.0 - [double]$Data.WeeklyUsedPercent))
+    $display.TotalText = '剩 {0}' -f (Format-RemainingPercent $remaining)
+    $display.DetailsText = '本周已用 {0}' -f (Format-RemainingPercent ([double]$Data.WeeklyUsedPercent))
+    $display.MonthLabel = '额外 Token  {0}' -f (Format-TokenCount $Data.AdditionalTokensRemaining)
+    if ($null -ne $Data.AdditionalUsedPercent) {
+        $display.MonthDetails = '额外额度已用 {0}' -f (Format-RemainingPercent ([double]$Data.AdditionalUsedPercent))
+    } elseif ($null -ne $Data.AdditionalTokensRemaining) {
+        $display.MonthDetails = '额外额度余额'
+    } else {
+        $display.MonthDetails = '暂无记录'
+    }
+
+    $weeklyRow = Format-QuotaRow ([pscustomobject]@{
+        used_percent = [double]$Data.WeeklyUsedPercent
+        window_minutes = 10080
+        resets_at = [long]$Data.WeeklyResetsAt
+    }) $Now
+    if ($weeklyRow) {
+        $display.WeeklyCaption = $weeklyRow.Caption
+        $display.WeeklyResetText = $weeklyRow.ResetText
+        $display.WeeklyRemaining = $weeklyRow.Remaining
+        $display.WeeklyColorName = $weeklyRow.ColorName
+        $display.WeeklyExpired = $weeklyRow.IsExpired
+    }
+
+    if ($null -ne $Data.AdditionalUsedPercent) {
+        $additionalRemaining = [Math]::Min(100.0, [Math]::Max(0.0, 100.0 - [double]$Data.AdditionalUsedPercent))
+        $display.AdditionalCaption = '额外 Token  ·  剩 {0}' -f (Format-RemainingPercent $additionalRemaining)
+        $display.AdditionalRemaining = $additionalRemaining
+        $display.AdditionalColorName = Get-QuotaColorName $additionalRemaining
+        if ($null -ne $Data.AdditionalTokensRemaining) {
+            $display.AdditionalResetText = '余额 {0}' -f (Format-TokenCount $Data.AdditionalTokensRemaining)
+        }
+    } elseif ($null -ne $Data.AdditionalTokensRemaining) {
+        $display.AdditionalCaption = '额外 Token  ·  余额 {0}' -f (Format-TokenCount $Data.AdditionalTokensRemaining)
+    }
+
+    $synced = [datetimeoffset]::FromUnixTimeSeconds([long]$Data.UpdatedAt).ToLocalTime()
+    $display.LinkText = '额度由 Muse 同步 · {0:MM-dd HH:mm}' -f $synced
+    $display.RecordText = ''
+    if ($Data.IsStale) {
+        $display.RecordText = '数据较旧 · 同步于 {0:MM-dd HH:mm}' -f $synced
+    }
+    return $display
+}
+
 function Read-Usage {
     param(
         [string]$Provider = 'Codex',
         [string]$SessionRoot,
         [string]$CachePath,
+        [string]$MusePath,
         [datetimeoffset]$Now = [datetimeoffset]::Now,
         [switch]$SkipAccountQuota,
         [switch]$IncludeStats
     )
+    if ($Provider -eq 'Muse') { return Read-MuseUsage -MusePath $MusePath -Now $Now }
     if ($Provider -ne 'Codex') { throw "Unsupported provider: $Provider" }
+    $Provider = 'Codex'
     $providerKey = $Provider.ToLowerInvariant()
     if ($SessionRoot) {
         $root = $SessionRoot
@@ -561,6 +782,7 @@ function Read-Usage {
         MonthOutput = $monthOutput
         Limits = $latest
         Observed = $latestTime.ToString('o')
+        HasData = ($null -ne $latest)
     }
     if ($IncludeStats) {
         $result | Add-Member -NotePropertyName CacheStats -NotePropertyValue $stats
