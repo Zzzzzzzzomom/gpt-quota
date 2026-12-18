@@ -545,7 +545,7 @@ function Format-MuseQuotaDisplay {
         [datetimeoffset]$Now = [datetimeoffset]::Now
     )
     $display = [pscustomobject][ordered]@{
-        Heading = 'Muse Quota  /  本周额度'
+        Heading = 'Quota  /  Muse 本周额度'
         QuotaHeading = 'Muse 剩余额度'
         TotalText = '—'
         DetailsText = '暂无 Muse 额度数据，等待同步'

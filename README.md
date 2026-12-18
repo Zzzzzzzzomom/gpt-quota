@@ -1,6 +1,6 @@
-# Codex Quota
+# Quota
 
-Windows 透明桌面用量小组件。按前台软件自动识别显示：切到 Codex 显示 Codex Quota（今日、本月输入和输出 token 与剩余额度），切到 Muse 显示 Muse Quota（本周剩余额度、重置倒计时和额外 token 余额）；切到其他软件保持上次显示。
+Windows 透明桌面用量小组件。按前台软件自动识别显示：切到 Codex 显示 Codex 页（今日、本月输入和输出 token 与剩余额度），切到 Muse 显示 Muse 页（本周剩余额度、重置倒计时和额外 token 余额）；切到其他软件保持上次显示。
 
 ## 下载与安装
 
