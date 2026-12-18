@@ -1,120 +1,5 @@
 ﻿param([switch]$Check)
-$sessionRoot = Join-Path $env:USERPROFILE '.codex/sessions'
-if ($env:CODEX_HOME) { $sessionRoot = Join-Path $env:CODEX_HOME 'sessions' }
-
-function Read-AccountQuota {
-    $command = Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $exe = $command.Source
-    if (!$exe) {
-        $package = Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (!$package.InstallLocation) { return }
-        $exe = Join-Path $package.InstallLocation 'app/resources/codex.exe'
-    }
-    $start = [Diagnostics.ProcessStartInfo]::new($exe, 'app-server --listen stdio://')
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardInput = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = $null
-    try {
-        $process = [Diagnostics.Process]::Start($start)
-        $null = $process.StandardError.ReadToEndAsync()
-        $process.StandardInput.WriteLine('{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_quota","version":"1.1.3"}}}')
-        $process.StandardInput.WriteLine('{"method":"initialized"}')
-        $process.StandardInput.WriteLine('{"id":2,"method":"account/rateLimits/read"}')
-        $elapsed = [Diagnostics.Stopwatch]::StartNew()
-        while ($elapsed.ElapsedMilliseconds -lt 8000) {
-            $line = $process.StandardOutput.ReadLineAsync()
-            if (!$line.Wait([Math]::Max(1, 8000 - [int]$elapsed.ElapsedMilliseconds)) -or $null -eq $line.Result) { return }
-            try { $reply = ConvertFrom-Json $line.Result -ErrorAction Stop } catch { continue }
-            if ($reply.id -ne 2) { continue }
-
-            $limits = $reply.result.rateLimitsByLimitId.codex
-            if (!$limits -and $reply.result.rateLimits.limitId -in $null, 'codex') {
-                $limits = $reply.result.rateLimits
-            }
-            if (!$limits.primary -and !$limits.secondary) { return }
-            $quota = @{}
-            foreach ($key in 'primary', 'secondary') {
-                $window = $limits.$key
-                if ($window) {
-                    $quota[$key] = @{
-                        used_percent = $window.usedPercent
-                        window_minutes = $window.windowDurationMins
-                        resets_at = $window.resetsAt
-                    }
-                }
-            }
-            return $quota
-        }
-    } catch {
-        return
-    } finally {
-        if ($process) {
-            try { if (!$process.HasExited) { $process.Kill() } } catch { }
-            $process.Dispose()
-        }
-    }
-}
-
-function Read-Usage {
-    $midnight = [datetime]::Today
-    $monthStart = [datetime]::new($midnight.Year, $midnight.Month, 1)
-    $monthInput = 0L
-    $monthOutput = 0L
-    $files = Get-ChildItem -LiteralPath $sessionRoot -Recurse -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending
-    $inputTokens = 0L
-    $outputTokens = 0L
-    $latest = $null
-    $latestTime = [datetimeoffset]::MinValue
-    $events = 0
-    foreach ($file in $files) {
-        if ($file.LastWriteTime -lt $monthStart -and $latest) { break }
-        try {
-            $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
-            $reader = [IO.StreamReader]::new($stream)
-            try {
-                $previousTotal = $null
-                while ($null -ne ($line = $reader.ReadLine())) {
-                    if (!$line.Contains('"token_count"')) { continue }
-                    try { $event = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch { continue }
-                    if ($event.type -ne 'event_msg' -or $event.payload.type -ne 'token_count') { continue }
-                    try { $time = [datetimeoffset]$event.timestamp } catch { continue }
-                    $limits = $event.payload.rate_limits
-                    if (($limits.primary -or $limits.secondary) -and $limits.limit_id -in $null, 'codex' -and $time -gt $latestTime) {
-                        $latest = $limits
-                        $latestTime = $time
-                    }
-                    $usage = $event.payload.info.last_token_usage
-                    $total = $event.payload.info.total_token_usage
-                    if (!$usage -or !$total) { continue }
-                    $currentTotal = [long]$total.total_tokens
-                    if ($currentTotal -eq $previousTotal) { continue }
-                    $previousTotal = $currentTotal
-                    if ($time.LocalDateTime -ge $monthStart -and $time.LocalDateTime -lt $monthStart.AddMonths(1)) {
-                        $monthInput += [long]$usage.input_tokens
-                        $monthOutput += [long]$usage.output_tokens
-                    }
-                    if ($time.LocalDateTime -ge $midnight) {
-                        $inputTokens += [long]$usage.input_tokens
-                        $outputTokens += [long]$usage.output_tokens
-                        $events++
-                    }
-                }
-            } finally { $reader.Dispose() }
-        } catch { continue }
-    }
-    $source = 'Log'
-    $accountQuota = Read-AccountQuota
-    if ($accountQuota) {
-        $source = 'Account'
-        $latest = $accountQuota
-        $latestTime = [datetimeoffset]::Now
-    }
-    [pscustomobject]@{ Source = $source; Input = $inputTokens; Output = $outputTokens; Events = $events; MonthInput = $monthInput; MonthOutput = $monthOutput; Limits = $latest; Observed = $latestTime.ToString("o") }
-}
+. (Join-Path $PSScriptRoot 'QuotaCore.ps1')
 
 if ($Check) { Read-Usage | ConvertTo-Json -Depth 6; return }
 
@@ -279,25 +164,26 @@ public sealed class WidgetLink : Button
 
                 $monthLabel.Text = '本月累计  {0:N0}' -f ($data.MonthInput + $data.MonthOutput)
                 $monthDetails.Text = '输入 {0:N0}   ·   输出 {1:N0}' -f $data.MonthInput, $data.MonthOutput
-                $limits = @($data.Limits.primary, $data.Limits.secondary)
+                $limits = Sort-QuotaLimits $data.Limits
                 for ($index = 0; $index -lt $quotaRows.Count; $index++) {
                     $row = $quotaRows[$index]
-                    $limit = $limits[$index]
                     $row.Fill.Width = 0
+                    $row.Fill.BackColor = $accent
                     $row.Reset.Text = ''
                     $row.Caption.Text = '暂无额度记录'
-                    if (!$limit -or !$limit.resets_at -or $null -eq $limit.used_percent) { continue }
-
-                    $hours = $limit.window_minutes / 60
-                    $reset = [datetimeoffset]::FromUnixTimeSeconds($limit.resets_at).ToLocalTime()
-                    if ($reset -le [datetimeoffset]::Now) {
-                        $row.Caption.Text = '{0:g} 小时额度  ·  待更新' -f $hours
-                        continue
+                    if ($index -ge $limits.Count) { continue }
+                    $quotaRow = Format-QuotaRow $limits[$index]
+                    if (!$quotaRow) { continue }
+                    $row.Caption.Text = $quotaRow.Caption
+                    $row.Reset.Text = $quotaRow.ResetText
+                    if ($quotaRow.ColorName -eq 'Red') {
+                        $row.Fill.BackColor = [Drawing.Color]::FromArgb(220, 38, 38)
+                    } elseif ($quotaRow.ColorName -eq 'Orange') {
+                        $row.Fill.BackColor = [Drawing.Color]::FromArgb(217, 119, 6)
                     }
-                    $remaining = [Math]::Min(100, [Math]::Max(0, 100 - $limit.used_percent))
-                    $row.Caption.Text = '{0:g} 小时额度  ·  剩 {1:g}%' -f $hours, $remaining
-                    $row.Reset.Text = '{0:MM-dd HH:mm} 重置' -f $reset
-                    $row.Fill.Width = [int][Math]::Round($row.Track.ClientSize.Width * $remaining / 100)
+                    if (!$quotaRow.IsExpired) {
+                        $row.Fill.Width = [int][Math]::Round($row.Track.ClientSize.Width * $quotaRow.Remaining / 100)
+                    }
                 }
                 $recordLabel.Text = '额度暂不可用，请先在本机登录 Codex'
                 if ($data.Limits) {
