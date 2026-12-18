@@ -284,6 +284,8 @@ try {
     $coreText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'QuotaCore.ps1'))
     Assert-True (!$coreText.Contains('"version":"1.')) 'no hardcoded client version in core'
     Assert-True (!$coreText.Contains('Windows.Forms')) 'core has no WinForms reference'
+    $launcherText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Launcher.cs'))
+    Assert-True (!$launcherText.Contains('OpenAI.Codex')) 'launcher does not auto-open ChatGPT/Codex app'
 
     # ---- Provider interface stays generic for a future second provider ----
     $usage = Read-FixtureUsage $f4 $now

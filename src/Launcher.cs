@@ -20,7 +20,6 @@ internal static class Launcher
             if (args.Length == 1 && args[0] == "--check")
                 return 0;
 
-            Process.Start("explorer.exe", @"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App");
             using (Process.Start(new ProcessStartInfo(powershell)
             {
                 Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + widget + "\"",
