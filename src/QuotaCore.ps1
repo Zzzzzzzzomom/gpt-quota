@@ -35,6 +35,57 @@ function Get-MuseQuotaPath {
     return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-muse-quota.json'
 }
 
+# First-run guide shown once per user. The marker lives next to the cache
+# and sync file so portable and installed builds share the same state.
+function Get-FirstRunMarkerPath {
+    param([string]$MarkerPath)
+    if ($MarkerPath) { return $MarkerPath }
+    if ($env:GPT_QUOTA_FIRST_RUN_PATH) { return $env:GPT_QUOTA_FIRST_RUN_PATH }
+    if ($env:LOCALAPPDATA) {
+        return Join-Path (Join-Path $env:LOCALAPPDATA 'GPT quota') 'first-run-done.txt'
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'GPT-quota-first-run-done.txt'
+}
+
+function Test-FirstRun {
+    param([string]$MarkerPath)
+    return !(Test-Path -LiteralPath (Get-FirstRunMarkerPath $MarkerPath))
+}
+
+# Best effort: a failed marker write just shows the guide again next start.
+function Set-FirstRunDone {
+    param([string]$MarkerPath)
+    try {
+        $path = Get-FirstRunMarkerPath $MarkerPath
+        $dir = Split-Path -Parent $path
+        if ($dir -and !(Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        [IO.File]::WriteAllText($path, [datetimeoffset]::Now.ToString('o'), [Text.UTF8Encoding]::new($false))
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-QuotaGuideText {
+    return @'
+欢迎使用 Quota
+
+【自动识别】
+小窗按前台软件自动切换：切到 Codex 显示今日/本月 token 与剩余额度；切到 Muse 显示本周剩余额度、重置倒计时和额外 token 余额；切到其他软件保持上次显示。
+
+【操作】
+拖动顶部标题移动小窗。右键托盘图标可以显示/隐藏小窗、手动锁定 Codex 或 Muse（或恢复自动识别）、复制 Muse 同步指令、打开本说明、检查更新或退出。
+
+【Muse 页需要同步】
+Muse 额度由你的 Muse 同步到本机后小窗才能显示。点下面「复制 Muse 同步指令」，粘贴给你的 Muse 并允许写入，之后每 30 分钟自动同步。Codex 页开箱即用，不需要这一步。
+
+【其他】
+启动时只打开小窗，不会自动打开 ChatGPT，也不会开机自启。
+'@
+}
+
 # Maps a foreground process to a provider, or $null when it is neither AI
 # app (the caller then keeps showing the previous provider). Matching is
 # deliberately tolerant because the Muse app's main process name is not

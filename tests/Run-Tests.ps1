@@ -467,6 +467,19 @@ try {
     Assert-True ($widgetText.Contains('复制 Muse 同步指令')) 'widget has copy sync prompt menu item'
     Assert-True ($widgetText.Contains('Clipboard]::SetText')) 'widget copies sync prompt to clipboard'
     Assert-True ($widgetText.Contains('已复制，去 Muse 粘贴发送并允许写入')) 'widget confirms copy in place'
+    Assert-True ($widgetText.Contains("'使用说明'")) 'widget has guide menu item'
+    Assert-True ($widgetText.Contains('Test-FirstRun')) 'widget checks first run on startup'
+
+    # First-run guide: text sections and one-time marker.
+    $guideText = Get-QuotaGuideText
+    foreach ($section in '自动识别', 'Codex', 'Muse', '复制 Muse 同步指令', '每 30 分钟', '不会开机自启', '不会自动打开 ChatGPT') {
+        Assert-True ($guideText.Contains($section)) "guide mentions $section"
+    }
+    $marker = Join-Path $f8.Dir 'first-run-done.txt'
+    Assert-True (Test-FirstRun $marker) 'first run when marker missing'
+    Assert-True (Set-FirstRunDone $marker) 'marker write succeeds'
+    Assert-True (!(Test-FirstRun $marker)) 'no guide after marker written'
+    Assert-True ((Get-FirstRunMarkerPath) -like '*first-run-done.txt') 'marker path name'
 
     # Sync prompt the user pastes to their own Muse.
     $syncPrompt = Get-MuseSyncPrompt

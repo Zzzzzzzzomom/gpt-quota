@@ -143,6 +143,8 @@ public sealed class WidgetLink : Button
     $museItem.Add_Click({ Set-ProviderMode 'Muse' })
     $copySyncItem = $widgetMenu.Items.Add('复制 Muse 同步指令')
     $copySyncItem.Add_Click({ Copy-MuseSyncPrompt })
+    $guideItem = $widgetMenu.Items.Add('使用说明')
+    $guideItem.Add_Click({ Show-QuotaGuide })
     $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
@@ -218,12 +220,55 @@ public sealed class WidgetLink : Button
                 $usageLink.Text = '已复制，去 Muse 粘贴发送并允许写入'
             }
             $tray.ShowBalloonTip(3000, 'Quota', '同步指令已复制，去 Muse 粘贴发送并允许写入', [Windows.Forms.ToolTipIcon]::Info)
+            return $true
         } catch {
             if ($state.Provider -eq 'Muse') {
                 $usageLink.Text = '复制失败，请再点一次重试'
             }
             $tray.ShowBalloonTip(3000, 'Quota', '复制失败，请再试一次', [Windows.Forms.ToolTipIcon]::Warning)
+            return $false
         }
+    }
+
+    $script:GuideForm = $null
+    function Show-QuotaGuide {
+        # Non-modal: the widget keeps showing and refreshing behind it.
+        if ($script:GuideForm -and !$script:GuideForm.IsDisposed) {
+            $script:GuideForm.Activate()
+            return
+        }
+        $form = [Windows.Forms.Form]::new()
+        $form.Text = 'Quota 使用说明'
+        $form.ClientSize = [Drawing.Size]::new(520, 560)
+        $form.StartPosition = 'CenterScreen'
+        $form.MinimizeBox = $false
+        $form.MaximizeBox = $false
+        $form.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
+        $label = [Windows.Forms.Label]::new()
+        $label.Text = Get-QuotaGuideText
+        $label.SetBounds(24, 20, 472, 460)
+        $label.AutoSize = $false
+        $form.Controls.Add($label)
+        $copyButton = [Windows.Forms.Button]::new()
+        $copyButton.Text = '复制 Muse 同步指令'
+        $copyButton.SetBounds(24, 492, 220, 40)
+        $copyButton.Add_Click({
+            if (Copy-MuseSyncPrompt) { $copyButton.Text = '已复制，去 Muse 粘贴' }
+        })
+        $form.Controls.Add($copyButton)
+        $okButton = [Windows.Forms.Button]::new()
+        $okButton.Text = '知道了'
+        $okButton.SetBounds(372, 492, 124, 40)
+        $okButton.Add_Click({ $form.Close() })
+        $form.Controls.Add($okButton)
+        $form.AcceptButton = $okButton
+        $form.Add_FormClosed({
+            $null = Set-FirstRunDone
+            $script:GuideForm = $null
+        })
+        $script:GuideForm = $form
+        $form.Show()
+        $form.Activate()
     }
 
     function Set-QuotaRowDisplay {
@@ -404,6 +449,7 @@ public sealed class WidgetLink : Button
     $timer.Start()
     try {
         $tray.Visible = $true
+        if (Test-FirstRun) { Show-QuotaGuide }
         [Windows.Forms.Application]::Run($window)
     } finally {
         $tray.Visible = $false
