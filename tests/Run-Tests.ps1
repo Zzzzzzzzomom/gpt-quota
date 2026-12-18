@@ -314,6 +314,156 @@ try {
     Assert-True ($providers -contains 'other-ai') 'other provider cache entry retained'
     Assert-True ($providers -contains 'codex') 'codex cache entry tagged'
 
+    # ---- Foreground process to provider mapping ----
+    Assert-Equal 'Codex' (Get-ProviderForProcess 'ChatGPT' '') 'detect ChatGPT app as Codex'
+    Assert-Equal 'Codex' (Get-ProviderForProcess 'codex' '') 'detect codex backend as Codex'
+    Assert-Equal 'Codex' (Get-ProviderForProcess 'ChatGPT.exe' '') 'detect ChatGPT.exe as Codex'
+    Assert-Equal 'Codex' (Get-ProviderForProcess 'something' 'C:\Program Files\WindowsApps\OpenAI.Codex_1.0\app\ChatGPT.exe') 'detect OpenAI.Codex path as Codex'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'Muse' '') 'detect Muse app'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'Muse.ChromeHost' '') 'detect Muse.ChromeHost'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'muse-app' '') 'detect muse-app'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'Meta Muse' '') 'detect Meta Muse'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'something' 'C:\Users\me\AppData\Local\Muse\Muse.exe') 'detect Muse directory segment'
+    Assert-Equal 'Muse' (Get-ProviderForProcess 'something' '/opt/Muse/app') 'detect Muse path segment with slashes'
+    Assert-Equal '' "$(Get-ProviderForProcess 'chrome' 'C:\Users\me\Muse\chrome.exe')" 'browser never detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'msedge' '')" 'edge never detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'powershell' '')" 'widget host never detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'pwsh' '')" 'pwsh never detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'GPT quota' '')" 'widget itself never detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'Weixin' '')" 'unrelated app not detected'
+    Assert-Equal '' "$(Get-ProviderForProcess 'Museum' '')" 'similar name not detected'
+    Assert-Equal '' "$(Get-ProviderForProcess '' '')" 'empty process not detected'
+
+    # ---- Token balance formatting ----
+    Assert-Equal '31B' (Format-TokenCount 31000000000) 'tokens 31B'
+    Assert-Equal '1.2M' (Format-TokenCount 1200000) 'tokens 1.2M'
+    Assert-Equal '345K' (Format-TokenCount 345000) 'tokens 345K'
+    Assert-Equal '999' (Format-TokenCount 999) 'tokens under 1K'
+    Assert-Equal '0' (Format-TokenCount 0) 'tokens zero'
+    Assert-Equal '1K' (Format-TokenCount 1000) 'tokens exactly 1K'
+    Assert-Equal '1M' (Format-TokenCount 999999) 'tokens promote instead of 1000K'
+    Assert-Equal '12.3B' (Format-TokenCount 12345678901) 'tokens 12.3B'
+    Assert-Equal '—' (Format-TokenCount $null) 'tokens null'
+    Assert-Equal '—' (Format-TokenCount -5) 'tokens negative'
+
+    # ---- Muse synced quota file ----
+    $f8 = New-Fixture
+    $museFile = Join-Path $f8.Dir 'muse-quota.json'
+    function Write-MuseFile {
+        param($Data)
+        [IO.File]::WriteAllText($museFile, ($Data | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+    }
+    $museValid = [ordered]@{
+        provider = 'Muse'
+        updated_at = $now.AddMinutes(-5).ToUnixTimeSeconds()
+        weekly_used_percent = 52
+        weekly_resets_at = $now.AddDays(2).AddHours(3).ToUnixTimeSeconds()
+        additional_tokens_remaining = 31000000000
+        additional_used_percent = 0
+    }
+    Write-MuseFile $museValid
+    $usage = Read-Usage -Provider Muse -MusePath $museFile -Now $now
+    Assert-Equal 'Muse' $usage.Provider 'muse provider name'
+    Assert-Equal 'Sync' $usage.Source 'muse source is sync file'
+    Assert-True $usage.HasData 'muse valid file has data'
+    Assert-Equal 52 $usage.WeeklyUsedPercent 'muse weekly used percent'
+    Assert-Equal 31000000000 $usage.AdditionalTokensRemaining 'muse additional balance'
+    Assert-Equal 10080 $usage.Limits.primary.window_minutes 'muse weekly window is 7 days'
+    Assert-True (!$usage.IsStale) 'muse fresh data not stale'
+    $display = Format-MuseQuotaDisplay $usage $now
+    Assert-Equal 'Muse Quota  /  本周额度' $display.Heading 'muse heading'
+    Assert-Equal '剩 48%' $display.TotalText 'muse big remaining'
+    Assert-Equal '本周已用 52%' $display.DetailsText 'muse used line'
+    Assert-Equal '额外 Token  31B' $display.MonthLabel 'muse additional balance label'
+    Assert-True ($display.WeeklyCaption -like '7 天额度*剩 48%') 'muse weekly row caption'
+    Assert-True ($display.WeeklyResetText -like '*重置 · 还有 2天3小时') 'muse weekly reset countdown'
+    Assert-Equal 'Green' $display.WeeklyColorName 'muse weekly color healthy'
+    Assert-Equal '额外 Token  ·  剩 100%' $display.AdditionalCaption 'muse additional row caption'
+    Assert-Equal '余额 31B' $display.AdditionalResetText 'muse additional balance line'
+    Assert-True ($display.LinkText -like '额度由 Muse 同步 · *') 'muse sync link text'
+    Assert-Equal '' $display.RecordText 'muse fresh data has no stale note'
+
+    # Missing, corrupt, and invalid files are a no-data state, not an error.
+    $usage = Read-Usage -Provider Muse -MusePath (Join-Path $f8.Dir 'missing.json') -Now $now
+    Assert-True (!$usage.HasData) 'muse missing file no data'
+    Assert-Equal 'None' $usage.Source 'muse missing file source'
+    $display = Format-MuseQuotaDisplay $usage $now
+    Assert-Equal '暂无 Muse 额度数据，等待同步' $display.DetailsText 'muse no-data details'
+    Assert-Equal '等待 Muse 同步额度' $display.LinkText 'muse no-data link text'
+    Assert-Equal '—' $display.TotalText 'muse no-data total'
+    [IO.File]::WriteAllText($museFile, 'not json{{{', [Text.UTF8Encoding]::new($false))
+    $usage = Read-Usage -Provider Muse -MusePath $museFile -Now $now
+    Assert-True (!$usage.HasData) 'muse corrupt file no data'
+    $invalid = [ordered]@{}; foreach ($key in $museValid.Keys) { $invalid[$key] = $museValid[$key] }
+    $invalid.weekly_used_percent = 150
+    Write-MuseFile $invalid
+    Assert-True (!(Read-Usage -Provider Muse -MusePath $museFile -Now $now).HasData) 'muse percent over 100 rejected'
+    $invalid.weekly_used_percent = 52; $invalid.provider = 'Codex'
+    Write-MuseFile $invalid
+    Assert-True (!(Read-Usage -Provider Muse -MusePath $museFile -Now $now).HasData) 'muse wrong provider rejected'
+    $invalid.provider = 'Muse'; $invalid.additional_tokens_remaining = -5
+    Write-MuseFile $invalid
+    Assert-True (!(Read-Usage -Provider Muse -MusePath $museFile -Now $now).HasData) 'muse negative balance rejected'
+    $invalid.Remove('additional_tokens_remaining'); $invalid.Remove('weekly_used_percent')
+    Write-MuseFile $invalid
+    Assert-True (!(Read-Usage -Provider Muse -MusePath $museFile -Now $now).HasData) 'muse missing weekly percent rejected'
+
+    # Stale data still shows, labelled with its sync time.
+    $stale = [ordered]@{}; foreach ($key in $museValid.Keys) { $stale[$key] = $museValid[$key] }
+    $stale.updated_at = $now.AddHours(-2).ToUnixTimeSeconds()
+    Write-MuseFile $stale
+    $usage = Read-Usage -Provider Muse -MusePath $museFile -Now $now
+    Assert-True $usage.HasData 'muse stale data still returned'
+    Assert-True $usage.IsStale 'muse stale flag after 30 minutes'
+    $display = Format-MuseQuotaDisplay $usage $now
+    Assert-Equal '剩 48%' $display.TotalText 'muse stale data still displayed'
+    Assert-True ($display.RecordText -like '数据较旧 · 同步于 *') 'muse stale note with sync time'
+
+    # Optional additional fields may both be null.
+    $noAdditional = [ordered]@{}; foreach ($key in $museValid.Keys) { $noAdditional[$key] = $museValid[$key] }
+    $noAdditional.additional_tokens_remaining = $null
+    $noAdditional.additional_used_percent = $null
+    Write-MuseFile $noAdditional
+    $usage = Read-Usage -Provider Muse -MusePath $museFile -Now $now
+    Assert-True $usage.HasData 'muse null additional fields accepted'
+    $display = Format-MuseQuotaDisplay $usage $now
+    Assert-Equal '额外 Token  —' $display.MonthLabel 'muse unknown balance label'
+    Assert-Equal '额外 Token  ·  暂无记录' $display.AdditionalCaption 'muse unknown additional row'
+
+    # Balance without a used percent shows the balance, no progress value.
+    $balanceOnly = [ordered]@{}; foreach ($key in $museValid.Keys) { $balanceOnly[$key] = $museValid[$key] }
+    $balanceOnly.additional_used_percent = $null
+    Write-MuseFile $balanceOnly
+    $display = Format-MuseQuotaDisplay (Read-Usage -Provider Muse -MusePath $museFile -Now $now) $now
+    Assert-Equal '额外 Token  ·  余额 31B' $display.AdditionalCaption 'muse balance-only row'
+    Assert-Equal '' "$($display.AdditionalRemaining)" 'muse balance-only has no progress'
+
+    # Low weekly quota turns red like the Codex page.
+    $low = [ordered]@{}; foreach ($key in $museValid.Keys) { $low[$key] = $museValid[$key] }
+    $low.weekly_used_percent = 92
+    Write-MuseFile $low
+    $display = Format-MuseQuotaDisplay (Read-Usage -Provider Muse -MusePath $museFile -Now $now) $now
+    Assert-Equal '剩 8%' $display.TotalText 'muse low quota big number'
+    Assert-Equal 'Red' $display.WeeklyColorName 'muse low quota is red'
+
+    # Environment override for the sync file path.
+    Write-MuseFile $museValid
+    $oldMusePath = $env:GPT_QUOTA_MUSE_PATH
+    try {
+        $env:GPT_QUOTA_MUSE_PATH = $museFile
+        Assert-True (Read-Usage -Provider Muse -Now $now).HasData 'muse env path override'
+    } finally {
+        $env:GPT_QUOTA_MUSE_PATH = $oldMusePath
+    }
+
+    # Widget wiring: foreground detection, manual lock menu, constant title
+    # (Update.ps1 finds the window by title to close it during an update).
+    $widgetText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Widget.ps1'))
+    Assert-True ($widgetText.Contains('GetForegroundWindow')) 'widget polls foreground window'
+    Assert-True ($widgetText.Contains('自动识别软件')) 'widget has auto-detect menu item'
+    Assert-True ($widgetText.Contains('手动显示 Muse')) 'widget has manual Muse menu item'
+    Assert-True ($widgetText.Contains("`$window.Text = 'Codex Quota'")) 'widget window title stays Codex Quota'
+
     # ---- Widget -Check stays compatible end to end ----
     $f7 = New-Fixture
     $null = Write-Session $f7 'a.jsonl' @(
@@ -322,10 +472,12 @@ try {
     $oldRoot = $env:GPT_QUOTA_SESSION_ROOT
     $oldCache = $env:GPT_QUOTA_CACHE_PATH
     $oldSkip = $env:GPT_QUOTA_SKIP_ACCOUNT
+    $oldMuseEnv = $env:GPT_QUOTA_MUSE_PATH
     try {
         $env:GPT_QUOTA_SESSION_ROOT = $f7.Sessions
         $env:GPT_QUOTA_CACHE_PATH = $f7.Cache
         $env:GPT_QUOTA_SKIP_ACCOUNT = '1'
+        $env:GPT_QUOTA_MUSE_PATH = $museFile
         $shell = (Get-Process -Id $PID).Path
         $widget = Join-Path (Join-Path $repoRoot 'src') 'Widget.ps1'
         $output = & $shell -NoProfile -ExecutionPolicy Bypass -File $widget -Check
@@ -337,10 +489,18 @@ try {
         Assert-Equal 'Codex' $data.Provider 'widget -check provider'
         Assert-Equal 100 $data.Input 'widget -check input'
         Assert-Equal 20 $data.Limits.primary.used_percent 'widget -check quota'
+        $output = & $shell -NoProfile -ExecutionPolicy Bypass -File $widget -Check -Provider Muse
+        Assert-Equal 0 $LASTEXITCODE 'widget -check muse exit code'
+        $data = ConvertFrom-Json ($output -join "`n")
+        Assert-Equal 'Muse' $data.Provider 'widget -check muse provider'
+        Assert-True $data.HasData 'widget -check muse has data'
+        Assert-Equal 52 $data.WeeklyUsedPercent 'widget -check muse weekly percent'
+        Assert-Equal 31000000000 $data.AdditionalTokensRemaining 'widget -check muse balance'
     } finally {
         $env:GPT_QUOTA_SESSION_ROOT = $oldRoot
         $env:GPT_QUOTA_CACHE_PATH = $oldCache
         $env:GPT_QUOTA_SKIP_ACCOUNT = $oldSkip
+        $env:GPT_QUOTA_MUSE_PATH = $oldMuseEnv
     }
 } finally {
     foreach ($dir in $script:TempDirs) {

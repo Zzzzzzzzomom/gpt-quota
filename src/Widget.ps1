@@ -1,7 +1,7 @@
-﻿param([switch]$Check)
+﻿param([switch]$Check, [string]$Provider = 'Codex')
 . (Join-Path $PSScriptRoot 'QuotaCore.ps1')
 
-if ($Check) { Read-Usage | ConvertTo-Json -Depth 6; return }
+if ($Check) { Read-Usage -Provider $Provider | ConvertTo-Json -Depth 6; return }
 
 $mutex = [Threading.Mutex]::new($false, 'Local\GPTQuota')
 if (!$mutex.WaitOne(0)) { $mutex.Dispose(); return }
@@ -9,9 +9,32 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     Add-Type -ReferencedAssemblies System.Windows.Forms.dll,System.Drawing.dll -TypeDefinition @"
+using System;
 using System.Drawing;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
+
+public static class ForegroundWindow
+{
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+    public static IntPtr GetHandle()
+    {
+        return GetForegroundWindow();
+    }
+
+    public static int GetProcessId(IntPtr handle)
+    {
+        uint processId;
+        GetWindowThreadProcessId(handle, out processId);
+        return (int)processId;
+    }
+}
 
 public static class WidgetText
 {
@@ -44,6 +67,9 @@ public sealed class WidgetLink : Button
 }
 "@
     $window = New-Object Windows.Forms.Form
+    # Title stays 'Codex Quota' in both modes: Update.ps1 locates the
+    # window by this title to close it during an update. Only the heading
+    # label and tray text switch between Codex and Muse.
     $window.Text = 'Codex Quota'
     $window.ClientSize = [Drawing.Size]::new(360, 410)
     $window.FormBorderStyle = 'None'
@@ -59,6 +85,14 @@ public sealed class WidgetLink : Button
 
     $accent = [Drawing.Color]::FromArgb(19, 153, 87)
     $muted = [Drawing.Color]::FromArgb(218, 226, 237)
+    $state = @{
+        Worker = $null
+        WorkerProvider = $null
+        NextRefresh = [datetime]::MinValue
+        Provider = 'Codex'
+        Mode = 'Auto'
+        LastForeground = [IntPtr]::Zero
+    }
     function New-WidgetLabel($caption, $x, $y, $width, $height, $size, $color, $style = 'Regular') {
         $label = [WidgetLabel]::new()
         $label.Text = $caption
@@ -99,6 +133,14 @@ public sealed class WidgetLink : Button
     $window.Add_VisibleChanged({
         $toggleItem.Text = if ($window.Visible) { '隐藏小窗' } else { '显示小窗' }
     })
+    $autoItem = $widgetMenu.Items.Add('自动识别软件')
+    $autoItem.Checked = $true
+    $autoItem.Add_Click({ Set-ProviderMode 'Auto' })
+    $codexItem = $widgetMenu.Items.Add('手动显示 Codex')
+    $codexItem.Add_Click({ Set-ProviderMode 'Codex' })
+    $museItem = $widgetMenu.Items.Add('手动显示 Muse')
+    $museItem.Add_Click({ Set-ProviderMode 'Muse' })
+    $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '" -Interactive')
@@ -120,7 +162,7 @@ public sealed class WidgetLink : Button
     $details = New-WidgetLabel '正在读取本机记录…' 20 97 320 26 10 $muted
     $monthLabel = New-WidgetLabel '本月累计  —' 20 133 320 30 13 $window.ForeColor Bold
     $monthDetails = New-WidgetLabel '正在读取本机记录…' 20 163 320 26 10 $muted
-    $null = New-WidgetLabel 'Codex 剩余额度' 20 193 320 26 11 $window.ForeColor Bold
+    $quotaHeading = New-WidgetLabel 'Codex 剩余额度' 20 193 320 26 11 $window.ForeColor Bold
     $quotaRows = foreach ($top in 229, 290) {
         $caption = New-WidgetLabel '等待额度记录' 20 $top 320 23 10 $window.ForeColor
         $track = [Windows.Forms.Panel]::new()
@@ -144,65 +186,181 @@ public sealed class WidgetLink : Button
     $usageLink.FlatStyle = 'Flat'
     $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
     $usageLink.SetBounds(20, 378, 320, 24)
-    $usageLink.Add_Click({ Start-Process 'https://chatgpt.com/#settings/Usage' })
+    $usageLink.Add_Click({
+        if ($state.Provider -eq 'Codex') { Start-Process 'https://chatgpt.com/#settings/Usage' }
+    })
     $window.Controls.Add($usageLink)
 
-    $worker = $null
+    function Update-ProviderMenuChecks {
+        $autoItem.Checked = ($state.Mode -eq 'Auto')
+        $codexItem.Checked = ($state.Mode -eq 'Codex')
+        $museItem.Checked = ($state.Mode -eq 'Muse')
+    }
+
+    function Set-QuotaRowDisplay {
+        param($Row, [string]$Caption, [string]$ResetText, $Remaining, [string]$ColorName, [bool]$Expired)
+        $Row.Caption.Text = $Caption
+        $Row.Reset.Text = $ResetText
+        $Row.Fill.BackColor = $accent
+        if ($ColorName -eq 'Red') {
+            $Row.Fill.BackColor = [Drawing.Color]::FromArgb(220, 38, 38)
+        } elseif ($ColorName -eq 'Orange') {
+            $Row.Fill.BackColor = [Drawing.Color]::FromArgb(217, 119, 6)
+        }
+        $Row.Fill.Width = 0
+        if (!$Expired -and $null -ne $Remaining) {
+            $Row.Fill.Width = [int][Math]::Round($Row.Track.ClientSize.Width * [double]$Remaining / 100)
+        }
+    }
+
+    function Clear-ProviderDisplay {
+        param([string]$Provider)
+        $tray.Text = "$Provider Quota"
+        $totalLabel.Text = '—'
+        $recordLabel.Text = ''
+        if ($Provider -eq 'Muse') {
+            $heading.Text = 'Muse Quota  /  本周额度'
+            $quotaHeading.Text = 'Muse 剩余额度'
+            $details.Text = '正在读取 Muse 额度…'
+            $monthLabel.Text = '额外 Token  —'
+            $monthDetails.Text = '正在读取…'
+            Set-QuotaRowDisplay $quotaRows[0] '等待额度记录' '' $null 'Green' $false
+            Set-QuotaRowDisplay $quotaRows[1] '额外 Token  ·  等待记录' '' $null 'Green' $false
+            $usageLink.Text = '等待 Muse 同步额度'
+            $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+        } else {
+            $heading.Text = 'Codex Quota  /  今日 Token'
+            $quotaHeading.Text = 'Codex 剩余额度'
+            $details.Text = '正在读取本机记录…'
+            $monthLabel.Text = '本月累计  —'
+            $monthDetails.Text = '正在读取本机记录…'
+            Set-QuotaRowDisplay $quotaRows[0] '等待额度记录' '' $null 'Green' $false
+            Set-QuotaRowDisplay $quotaRows[1] '等待额度记录' '' $null 'Green' $false
+            $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
+            $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+        }
+    }
+
+    function Switch-Provider {
+        param([string]$Provider)
+        if ($state.Provider -eq $Provider) { return }
+        $state.Provider = $Provider
+        Clear-ProviderDisplay $Provider
+        # Refresh right away instead of waiting out the 60 second cycle.
+        # A worker still running for the old provider is discarded when it
+        # finishes (see the tick handler), then this refresh runs.
+        $state.NextRefresh = [datetime]::MinValue
+    }
+
+    function Set-ProviderMode {
+        param([string]$Mode)
+        $state.Mode = $Mode
+        Update-ProviderMenuChecks
+        if ($Mode -eq 'Auto') {
+            # Re-detect on the next tick even if the foreground window
+            # has not changed since manual mode was chosen.
+            $state.LastForeground = [IntPtr]::Zero
+        } else {
+            Switch-Provider $Mode
+        }
+    }
+
     $timer = [Windows.Forms.Timer]::new()
     $timer.Interval = 750
-    $state = @{ Worker = $null; NextRefresh = [datetime]::MinValue }
     $timer.Add_Tick({
-        if ($state.Worker -and $state.Worker.HasExited) {
+        if ($state.Mode -eq 'Auto') {
             try {
-                $data = ConvertFrom-Json $state.Worker.StandardOutput.ReadToEnd() -ErrorAction Stop
-                $totalLabel.Text = '—'
-                $details.Text = '今天暂无本机 token 记录'
-                if ($data.Events) {
-                    $totalLabel.Text = '{0:N0}' -f ($data.Input + $data.Output)
-                    $details.Text = '输入 {0:N0}   ·   输出 {1:N0}' -f $data.Input, $data.Output
-                }
-
-                $monthLabel.Text = '本月累计  {0:N0}' -f ($data.MonthInput + $data.MonthOutput)
-                $monthDetails.Text = '输入 {0:N0}   ·   输出 {1:N0}' -f $data.MonthInput, $data.MonthOutput
-                $limits = Sort-QuotaLimits $data.Limits
-                for ($index = 0; $index -lt $quotaRows.Count; $index++) {
-                    $row = $quotaRows[$index]
-                    $row.Fill.Width = 0
-                    $row.Fill.BackColor = $accent
-                    $row.Reset.Text = ''
-                    $row.Caption.Text = '暂无额度记录'
-                    if ($index -ge $limits.Count) { continue }
-                    $quotaRow = Format-QuotaRow $limits[$index]
-                    if (!$quotaRow) { continue }
-                    $row.Caption.Text = $quotaRow.Caption
-                    $row.Reset.Text = $quotaRow.ResetText
-                    if ($quotaRow.ColorName -eq 'Red') {
-                        $row.Fill.BackColor = [Drawing.Color]::FromArgb(220, 38, 38)
-                    } elseif ($quotaRow.ColorName -eq 'Orange') {
-                        $row.Fill.BackColor = [Drawing.Color]::FromArgb(217, 119, 6)
-                    }
-                    if (!$quotaRow.IsExpired) {
-                        $row.Fill.Width = [int][Math]::Round($row.Track.ClientSize.Width * $quotaRow.Remaining / 100)
+                $handle = [ForegroundWindow]::GetHandle()
+                if ($handle -ne [IntPtr]::Zero -and $handle -ne $state.LastForeground) {
+                    $state.LastForeground = $handle
+                    $foregroundPid = [ForegroundWindow]::GetProcessId($handle)
+                    if ($foregroundPid -gt 0 -and $foregroundPid -ne $PID) {
+                        $process = Get-Process -Id $foregroundPid -ErrorAction SilentlyContinue
+                        if ($process) {
+                            $processPath = $null
+                            try { $processPath = $process.Path } catch { }
+                            $detected = Get-ProviderForProcess $process.ProcessName $processPath
+                            if ($detected) { Switch-Provider $detected }
+                        }
                     }
                 }
-                $recordLabel.Text = '额度暂不可用，请先在本机登录 Codex'
-                if ($data.Limits) {
-                    $origin = if ($data.Source -eq 'Account') { '账号刷新' } else { '本机日志' }
-                    $recordLabel.Text = '{0} · {1:MM-dd HH:mm}' -f $origin, ([datetimeoffset]$data.Observed).ToLocalTime()
+            } catch { }
+        }
+        if ($state.Worker -and $state.Worker.HasExited) {
+            if ($state.WorkerProvider -ne $state.Provider) {
+                # Stale result from before a provider switch: never let it
+                # overwrite the new provider's display.
+                $state.NextRefresh = [datetime]::MinValue
+            } else {
+                try {
+                    $data = ConvertFrom-Json $state.Worker.StandardOutput.ReadToEnd() -ErrorAction Stop
+                    if ($data.Provider -ne $state.Provider) {
+                        $state.NextRefresh = [datetime]::MinValue
+                    } elseif ($data.Provider -eq 'Muse') {
+                        $display = Format-MuseQuotaDisplay $data
+                        $heading.Text = $display.Heading
+                        $quotaHeading.Text = $display.QuotaHeading
+                        $totalLabel.Text = $display.TotalText
+                        $details.Text = $display.DetailsText
+                        $monthLabel.Text = $display.MonthLabel
+                        $monthDetails.Text = $display.MonthDetails
+                        Set-QuotaRowDisplay $quotaRows[0] $display.WeeklyCaption $display.WeeklyResetText $display.WeeklyRemaining $display.WeeklyColorName $display.WeeklyExpired
+                        Set-QuotaRowDisplay $quotaRows[1] $display.AdditionalCaption $display.AdditionalResetText $display.AdditionalRemaining $display.AdditionalColorName $false
+                        $recordLabel.Text = $display.RecordText
+                        $usageLink.Text = $display.LinkText
+                        $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+                        $state.NextRefresh = [datetime]::Now.AddSeconds(60)
+                    } else {
+                        $heading.Text = 'Codex Quota  /  今日 Token'
+                        $quotaHeading.Text = 'Codex 剩余额度'
+                        $totalLabel.Text = '—'
+                        $details.Text = '今天暂无本机 token 记录'
+                        if ($data.Events) {
+                            $totalLabel.Text = '{0:N0}' -f ($data.Input + $data.Output)
+                            $details.Text = '输入 {0:N0}   ·   输出 {1:N0}' -f $data.Input, $data.Output
+                        }
+                        $monthLabel.Text = '本月累计  {0:N0}' -f ($data.MonthInput + $data.MonthOutput)
+                        $monthDetails.Text = '输入 {0:N0}   ·   输出 {1:N0}' -f $data.MonthInput, $data.MonthOutput
+                        $limits = Sort-QuotaLimits $data.Limits
+                        for ($index = 0; $index -lt $quotaRows.Count; $index++) {
+                            if ($index -ge $limits.Count) {
+                                Set-QuotaRowDisplay $quotaRows[$index] '暂无额度记录' '' $null 'Green' $false
+                                continue
+                            }
+                            $quotaRow = Format-QuotaRow $limits[$index]
+                            if (!$quotaRow) {
+                                Set-QuotaRowDisplay $quotaRows[$index] '暂无额度记录' '' $null 'Green' $false
+                                continue
+                            }
+                            Set-QuotaRowDisplay $quotaRows[$index] $quotaRow.Caption $quotaRow.ResetText $quotaRow.Remaining $quotaRow.ColorName $quotaRow.IsExpired
+                        }
+                        $recordLabel.Text = '额度暂不可用，请先在本机登录 Codex'
+                        if ($data.Limits) {
+                            $origin = if ($data.Source -eq 'Account') { '账号刷新' } else { '本机日志' }
+                            $recordLabel.Text = '{0} · {1:MM-dd HH:mm}' -f $origin, ([datetimeoffset]$data.Observed).ToLocalTime()
+                        }
+                        $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
+                        $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+                        $state.NextRefresh = [datetime]::Now.AddSeconds(60)
+                    }
+                } catch {
+                    $details.Text = '读取用量失败，稍后自动重试。'
+                    $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                 }
-            } catch { $details.Text = '读取用量失败，稍后自动重试。' }
+            }
             $state.Worker.Dispose()
             $state.Worker = $null
-            $state.NextRefresh = [datetime]::Now.AddSeconds(60)
+            $state.WorkerProvider = $null
         }
         if (!$state.Worker -and [datetime]::Now -ge $state.NextRefresh) {
             $start = [Diagnostics.ProcessStartInfo]::new()
             $start.FileName = Join-Path $PSHOME 'powershell.exe'
-            $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Check'
+            $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Check -Provider ' + $state.Provider
             $start.UseShellExecute = $false
             $start.CreateNoWindow = $true
             $start.RedirectStandardOutput = $true
             $state.Worker = [Diagnostics.Process]::Start($start)
+            $state.WorkerProvider = $state.Provider
         }
     })
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '"')
