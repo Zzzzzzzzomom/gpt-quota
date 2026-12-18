@@ -92,6 +92,7 @@ public sealed class WidgetLink : Button
         Provider = 'Codex'
         Mode = 'Auto'
         LastForeground = [IntPtr]::Zero
+        LinkAction = 'None'
     }
     function New-WidgetLabel($caption, $x, $y, $width, $height, $size, $color, $style = 'Regular') {
         $label = [WidgetLabel]::new()
@@ -140,6 +141,8 @@ public sealed class WidgetLink : Button
     $codexItem.Add_Click({ Set-ProviderMode 'Codex' })
     $museItem = $widgetMenu.Items.Add('手动显示 Muse')
     $museItem.Add_Click({ Set-ProviderMode 'Muse' })
+    $copySyncItem = $widgetMenu.Items.Add('复制 Muse 同步指令')
+    $copySyncItem.Add_Click({ Copy-MuseSyncPrompt })
     $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
     $updateItem.Add_Click({
@@ -187,7 +190,11 @@ public sealed class WidgetLink : Button
     $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
     $usageLink.SetBounds(20, 378, 320, 24)
     $usageLink.Add_Click({
-        if ($state.Provider -eq 'Codex') { Start-Process 'https://chatgpt.com/#settings/Usage' }
+        if ($state.Provider -eq 'Codex') {
+            Start-Process 'https://chatgpt.com/#settings/Usage'
+        } elseif ($state.LinkAction -eq 'CopySyncPrompt') {
+            Copy-MuseSyncPrompt
+        }
     })
     $window.Controls.Add($usageLink)
 
@@ -195,6 +202,28 @@ public sealed class WidgetLink : Button
         $autoItem.Checked = ($state.Mode -eq 'Auto')
         $codexItem.Checked = ($state.Mode -eq 'Codex')
         $museItem.Checked = ($state.Mode -eq 'Muse')
+    }
+
+    function Copy-MuseSyncPrompt {
+        # Clipboard needs the STA UI thread, which the click handlers run
+        # on; another app may hold the clipboard briefly, so retry once.
+        try {
+            try {
+                [Windows.Forms.Clipboard]::SetText((Get-MuseSyncPrompt))
+            } catch {
+                Start-Sleep -Milliseconds 150
+                [Windows.Forms.Clipboard]::SetText((Get-MuseSyncPrompt))
+            }
+            if ($state.Provider -eq 'Muse') {
+                $usageLink.Text = '已复制，去 Muse 粘贴发送并允许写入'
+            }
+            $tray.ShowBalloonTip(3000, 'Quota', '同步指令已复制，去 Muse 粘贴发送并允许写入', [Windows.Forms.ToolTipIcon]::Info)
+        } catch {
+            if ($state.Provider -eq 'Muse') {
+                $usageLink.Text = '复制失败，请再点一次重试'
+            }
+            $tray.ShowBalloonTip(3000, 'Quota', '复制失败，请再试一次', [Windows.Forms.ToolTipIcon]::Warning)
+        }
     }
 
     function Set-QuotaRowDisplay {
@@ -226,8 +255,9 @@ public sealed class WidgetLink : Button
             $monthDetails.Text = '正在读取…'
             Set-QuotaRowDisplay $quotaRows[0] '等待额度记录' '' $null 'Green' $false
             Set-QuotaRowDisplay $quotaRows[1] '额外 Token  ·  等待记录' '' $null 'Green' $false
-            $usageLink.Text = '等待 Muse 同步额度'
-            $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+            $usageLink.Text = '点此复制同步指令，粘贴给你的 Muse'
+            $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+            $state.LinkAction = 'CopySyncPrompt'
         } else {
             $heading.Text = 'Quota  /  Codex 今日 Token'
             $quotaHeading.Text = 'Codex 剩余额度'
@@ -238,6 +268,7 @@ public sealed class WidgetLink : Button
             Set-QuotaRowDisplay $quotaRows[1] '等待额度记录' '' $null 'Green' $false
             $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
             $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+            $state.LinkAction = 'None'
         }
     }
 
@@ -308,7 +339,12 @@ public sealed class WidgetLink : Button
                         Set-QuotaRowDisplay $quotaRows[1] $display.AdditionalCaption $display.AdditionalResetText $display.AdditionalRemaining $display.AdditionalColorName $false
                         $recordLabel.Text = $display.RecordText
                         $usageLink.Text = $display.LinkText
-                        $usageLink.Cursor = [Windows.Forms.Cursors]::Default
+                        $state.LinkAction = $display.LinkAction
+                        $usageLink.Cursor = if ($display.LinkAction -eq 'CopySyncPrompt') {
+                            [Windows.Forms.Cursors]::Hand
+                        } else {
+                            [Windows.Forms.Cursors]::Default
+                        }
                         $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                     } else {
                         $heading.Text = 'Quota  /  Codex 今日 Token'
@@ -341,6 +377,7 @@ public sealed class WidgetLink : Button
                         }
                         $usageLink.Text = '查看 ChatGPT 订阅额度 ↗'
                         $usageLink.Cursor = [Windows.Forms.Cursors]::Hand
+                        $state.LinkAction = 'None'
                         $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                     }
                 } catch {

@@ -381,6 +381,7 @@ try {
     Assert-Equal '额外 Token  ·  剩 100%' $display.AdditionalCaption 'muse additional row caption'
     Assert-Equal '余额 31B' $display.AdditionalResetText 'muse additional balance line'
     Assert-True ($display.LinkText -like '额度由 Muse 同步 · *') 'muse sync link text'
+    Assert-Equal 'None' $display.LinkAction 'muse synced link is not clickable'
     Assert-Equal '' $display.RecordText 'muse fresh data has no stale note'
 
     # Missing, corrupt, and invalid files are a no-data state, not an error.
@@ -389,7 +390,8 @@ try {
     Assert-Equal 'None' $usage.Source 'muse missing file source'
     $display = Format-MuseQuotaDisplay $usage $now
     Assert-Equal '暂无 Muse 额度数据，等待同步' $display.DetailsText 'muse no-data details'
-    Assert-Equal '等待 Muse 同步额度' $display.LinkText 'muse no-data link text'
+    Assert-Equal '点此复制同步指令，粘贴给你的 Muse' $display.LinkText 'muse no-data link text'
+    Assert-Equal 'CopySyncPrompt' $display.LinkAction 'muse no-data link copies sync prompt'
     Assert-Equal '—' $display.TotalText 'muse no-data total'
     [IO.File]::WriteAllText($museFile, 'not json{{{', [Text.UTF8Encoding]::new($false))
     $usage = Read-Usage -Provider Muse -MusePath $museFile -Now $now
@@ -462,6 +464,20 @@ try {
     Assert-True ($widgetText.Contains('GetForegroundWindow')) 'widget polls foreground window'
     Assert-True ($widgetText.Contains('自动识别软件')) 'widget has auto-detect menu item'
     Assert-True ($widgetText.Contains('手动显示 Muse')) 'widget has manual Muse menu item'
+    Assert-True ($widgetText.Contains('复制 Muse 同步指令')) 'widget has copy sync prompt menu item'
+    Assert-True ($widgetText.Contains('Clipboard]::SetText')) 'widget copies sync prompt to clipboard'
+    Assert-True ($widgetText.Contains('已复制，去 Muse 粘贴发送并允许写入')) 'widget confirms copy in place'
+
+    # Sync prompt the user pastes to their own Muse.
+    $syncPrompt = Get-MuseSyncPrompt
+    Assert-True ($syncPrompt.Contains('每 30 分钟')) 'sync prompt cadence'
+    Assert-True ($syncPrompt.Contains('%LOCALAPPDATA%\GPT quota\muse-quota.json')) 'sync prompt target path'
+    Assert-True (!$syncPrompt.Contains('C:\Users\')) 'sync prompt has no hardcoded user directory'
+    foreach ($field in 'provider', 'updated_at', 'weekly_used_percent', 'weekly_resets_at', 'additional_tokens_remaining', 'additional_used_percent') {
+        Assert-True ($syncPrompt.Contains($field)) "sync prompt schema field $field"
+    }
+    Assert-True ($syncPrompt.Contains('只写这一个文件')) 'sync prompt single-file scope'
+    Assert-True ($syncPrompt.Contains('先立即同步一次')) 'sync prompt syncs immediately'
     Assert-True ($widgetText.Contains("`$window.Text = 'Quota'")) 'widget window title is Quota in both modes'
     Assert-True ($widgetText.Contains('Quota  /  Codex 今日 Token')) 'codex heading brand first'
     Assert-True ($widgetText.Contains('退出 Quota')) 'menu exit item renamed'

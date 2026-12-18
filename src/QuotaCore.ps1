@@ -460,6 +460,19 @@ function Test-QuotaNumber {
     return ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal])
 }
 
+# Instruction text the user pastes to their own Muse so it syncs their
+# quota to the file above. The widget cannot read Muse quota itself and
+# cannot ask Muse for permission; this one paste is the whole setup.
+function Get-MuseSyncPrompt {
+    return @'
+请帮我把我的 Muse 额度定时同步到这台 Windows 电脑，供 Quota 小窗显示：
+每 30 分钟读取一次我的 Muse 用量（本周额度已用百分比、重置时间、额外 token 已用百分比与剩余量），
+写入文件 %LOCALAPPDATA%\GPT quota\muse-quota.json（单行 JSON，覆盖写入）：
+{"provider":"Muse","updated_at":<当前Unix秒>,"weekly_used_percent":<0-100数字>,"weekly_resets_at":<重置时间Unix秒>,"additional_tokens_remaining":<整数或null>,"additional_used_percent":<0-100数字或null>}
+电脑离线时跳过、不要打扰我；只写这一个文件，不读不改我电脑上其他文件。先立即同步一次让我确认小窗能显示。
+'@
+}
+
 # Muse quota lives server-side with no local log or API, so Muse syncs a
 # small JSON file to this PC and the widget only reads it:
 #   { "provider": "Muse", "updated_at": <unix seconds>,
@@ -561,7 +574,8 @@ function Format-MuseQuotaDisplay {
         AdditionalRemaining = $null
         AdditionalColorName = 'Green'
         RecordText = '暂无 Muse 额度数据，等待同步'
-        LinkText = '等待 Muse 同步额度'
+        LinkText = '点此复制同步指令，粘贴给你的 Muse'
+        LinkAction = 'CopySyncPrompt'
     }
     if (!$Data -or !$Data.HasData) { return $display }
 
@@ -604,6 +618,7 @@ function Format-MuseQuotaDisplay {
 
     $synced = [datetimeoffset]::FromUnixTimeSeconds([long]$Data.UpdatedAt).ToLocalTime()
     $display.LinkText = '额度由 Muse 同步 · {0:MM-dd HH:mm}' -f $synced
+    $display.LinkAction = 'None'
     $display.RecordText = ''
     if ($Data.IsStale) {
         $display.RecordText = '数据较旧 · 同步于 {0:MM-dd HH:mm}' -f $synced
