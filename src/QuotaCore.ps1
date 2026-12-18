@@ -105,7 +105,7 @@ function Get-QuotaGuideText {
 小窗按前台软件自动切换：切到 Codex 显示今日/本月 token 与剩余额度；切到 Muse 显示本周剩余额度、重置倒计时和额外 token 余额；切到其他软件保持上次显示。
 
 【操作】
-拖动顶部标题移动小窗。右键托盘图标可以显示/隐藏小窗、手动锁定 Codex 或 Muse（或恢复自动识别）、复制 Muse 同步指令、打开本说明、检查更新或退出。
+拖动顶部标题移动小窗。右键托盘图标可以显示/隐藏小窗、手动锁定 Codex 或 Muse（或恢复自动识别）、复制 Muse 同步指令、打开本说明、勾选「置顶显示」、检查更新或退出。勾选置顶后，其他软件全屏时小窗自动切深蓝色背景避免文字重叠，退出全屏恢复透明。
 
 【Muse 页需要同步】
 Muse 额度由你的 Muse 同步到本机后小窗才能显示。点下面「复制 Muse 同步指令」，粘贴给你的 Muse 并允许写入，之后每 30 分钟自动同步。Codex 页开箱即用，不需要这一步。
@@ -139,6 +139,50 @@ function Get-ProviderForProcess {
         if ($Path -match '(^|[\\/])Muse([\\/]|$)') { return 'Muse' }
     }
     return $null
+}
+
+# True when a window rectangle covers the whole monitor (including the
+# taskbar area), i.e. a fullscreen app. A merely maximized window stops
+# above the taskbar, so its bottom edge falls short and this returns
+# false. Rectangles are objects/hashtables with Left/Top/Right/Bottom;
+# a few pixels of tolerance cover borderless-window rounding.
+function Test-FullscreenRect {
+    param($WindowRect, $MonitorRect, [int]$Tolerance = 2)
+    if (!$WindowRect -or !$MonitorRect) { return $false }
+    try {
+        return ([int]$WindowRect.Left -le [int]$MonitorRect.Left + $Tolerance -and
+            [int]$WindowRect.Top -le [int]$MonitorRect.Top + $Tolerance -and
+            [int]$WindowRect.Right -ge [int]$MonitorRect.Right - $Tolerance -and
+            [int]$WindowRect.Bottom -ge [int]$MonitorRect.Bottom - $Tolerance)
+    } catch { return $false }
+}
+
+# Colour scheme for the widget. Normally transparent with near-white
+# text; when pinned on top over a fullscreen app the text would clash
+# with the fullscreen picture, so it switches to a deep blue panel
+# in the icon's navy family, keeping the near-white text. Unpinned
+# never switches, even over fullscreen.
+# Colours are hex strings so this stays testable without WinForms.
+function Get-WidgetTheme {
+    param([bool]$TopMost, [bool]$Fullscreen)
+    if ($TopMost -and $Fullscreen) {
+        return [pscustomobject]@{
+            Mode = 'Blue'
+            Background = '#0F3568'
+            Text = '#F9FAFC'
+            Muted = '#C7D8F2'
+            Link = '#C9F8DF'
+            Track = '#527AA8'
+        }
+    }
+    return [pscustomobject]@{
+        Mode = 'Transparent'
+        Background = $null
+        Text = '#F9FAFC'
+        Muted = '#DAE2ED'
+        Link = '#C9F8DF'
+        Track = '#DBE6DF'
+    }
 }
 
 function Format-TokenCount {
@@ -229,7 +273,7 @@ function Get-QuotaColorName {
     param([double]$Remaining)
     $value = [Math]::Min(100.0, [Math]::Max(0.0, $Remaining))
     if ($value -le 10) { return 'Red' }
-    if ($value -le 25) { return 'Orange' }
+    if ($value -le 20) { return 'Orange' }
     return 'Green'
 }
 
