@@ -23,6 +23,21 @@ public static class ForegroundWindow
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr handle, out NativeRect rect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr handle, System.Text.StringBuilder className, int maxCount);
+
     public static IntPtr GetHandle()
     {
         return GetForegroundWindow();
@@ -33,6 +48,20 @@ public static class ForegroundWindow
         uint processId;
         GetWindowThreadProcessId(handle, out processId);
         return (int)processId;
+    }
+
+    public static Rectangle GetRect(IntPtr handle)
+    {
+        NativeRect rect;
+        if (!GetWindowRect(handle, out rect)) return Rectangle.Empty;
+        return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+    }
+
+    public static string GetClassName(IntPtr handle)
+    {
+        var className = new System.Text.StringBuilder(256);
+        if (GetClassName(handle, className, className.Capacity) == 0) return "";
+        return className.ToString();
     }
 }
 
@@ -94,6 +123,8 @@ public sealed class WidgetLink : Button
         Mode = 'Auto'
         LastForeground = [IntPtr]::Zero
         LinkAction = 'None'
+        ForegroundFullscreen = $false
+        BackgroundMode = $null
     }
     function New-WidgetLabel($caption, $x, $y, $width, $height, $size, $color, $style = 'Regular') {
         $label = [WidgetLabel]::new()
@@ -153,6 +184,7 @@ public sealed class WidgetLink : Button
         $window.TopMost = [bool]$settings.TopMost
         $topMostItem.Checked = [bool]$settings.TopMost
         $null = Save-QuotaSettings $settings
+        Apply-WidgetTheme
     })
     $null = $widgetMenu.Items.Add('-')
     $updateItem = $widgetMenu.Items.Add('检查更新')
@@ -208,6 +240,71 @@ public sealed class WidgetLink : Button
         }
     })
     $window.Controls.Add($usageLink)
+
+    function ConvertTo-WidgetColor {
+        param([string]$Hex)
+        [Drawing.ColorTranslator]::FromHtml($Hex)
+    }
+
+    # Transparent normally; deep blue panel only while pinned over a
+    # fullscreen app (see Get-WidgetTheme). Switching the
+    # TransparencyKey off before painting the blue background (and back
+    # on after restoring Fuchsia) avoids magenta fringes.
+    function Apply-WidgetTheme {
+        $theme = Get-WidgetTheme ([bool]$settings.TopMost) ([bool]$state.ForegroundFullscreen)
+        if ($state.BackgroundMode -eq $theme.Mode) { return }
+        $state.BackgroundMode = $theme.Mode
+        $textColor = ConvertTo-WidgetColor $theme.Text
+        $mutedColor = ConvertTo-WidgetColor $theme.Muted
+        if ($theme.Mode -eq 'Blue') {
+            $window.TransparencyKey = [Drawing.Color]::Empty
+            $window.BackColor = ConvertTo-WidgetColor $theme.Background
+            $usageLink.BackColor = $window.BackColor
+        } else {
+            $window.BackColor = [Drawing.Color]::Fuchsia
+            $window.TransparencyKey = $window.BackColor
+            $usageLink.BackColor = $window.BackColor
+        }
+        $window.ForeColor = $textColor
+        foreach ($label in $heading, $details, $monthDetails, $recordLabel) {
+            $label.ForeColor = $mutedColor
+        }
+        foreach ($label in $totalLabel, $monthLabel, $quotaHeading) {
+            $label.ForeColor = $textColor
+        }
+        foreach ($row in $quotaRows) {
+            $row.Caption.ForeColor = $textColor
+            $row.Reset.ForeColor = $mutedColor
+            $row.Track.BackColor = ConvertTo-WidgetColor $theme.Track
+        }
+        $usageLink.ForeColor = ConvertTo-WidgetColor $theme.Link
+        $window.Invalidate($true)
+        $window.Update()
+    }
+
+    # Runs on the existing 750 ms tick (no extra polling): a fullscreen
+    # enter/exit keeps the same window handle, so the rectangle is
+    # checked every tick while process detection stays handle-gated.
+    function Update-ForegroundFullscreen {
+        param([IntPtr]$Handle)
+        $fullscreen = $false
+        try {
+            if ($Handle -ne [IntPtr]::Zero -and $Handle -ne $window.Handle) {
+                $className = [ForegroundWindow]::GetClassName($Handle)
+                if ($className -notin 'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') {
+                    $rect = [ForegroundWindow]::GetRect($Handle)
+                    $bounds = [Windows.Forms.Screen]::FromHandle($Handle).Bounds
+                    $fullscreen = Test-FullscreenRect `
+                        @{ Left = $rect.Left; Top = $rect.Top; Right = $rect.Right; Bottom = $rect.Bottom } `
+                        @{ Left = $bounds.Left; Top = $bounds.Top; Right = $bounds.Right; Bottom = $bounds.Bottom }
+                }
+            }
+        } catch { $fullscreen = $false }
+        if ($fullscreen -ne $state.ForegroundFullscreen) {
+            $state.ForegroundFullscreen = $fullscreen
+            Apply-WidgetTheme
+        }
+    }
 
     function Update-ProviderMenuChecks {
         $autoItem.Checked = ($state.Mode -eq 'Auto')
@@ -354,6 +451,7 @@ public sealed class WidgetLink : Button
     $timer = [Windows.Forms.Timer]::new()
     $timer.Interval = 750
     $timer.Add_Tick({
+        try { Update-ForegroundFullscreen ([ForegroundWindow]::GetHandle()) } catch { }
         if ($state.Mode -eq 'Auto') {
             try {
                 $handle = [ForegroundWindow]::GetHandle()
@@ -455,6 +553,7 @@ public sealed class WidgetLink : Button
             $state.WorkerProvider = $state.Provider
         }
     })
+    Apply-WidgetTheme
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '"')
     $timer.Start()
     try {

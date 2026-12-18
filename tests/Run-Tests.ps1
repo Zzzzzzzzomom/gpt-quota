@@ -530,6 +530,32 @@ try {
     $readmeText = [IO.File]::ReadAllText((Join-Path $repoRoot 'README.md'))
     Assert-True ($readmeText.StartsWith('# Quota')) 'readme title renamed'
 
+    # ---- Fullscreen detection and background theme ----
+    $monitor = @{ Left = 0; Top = 0; Right = 1920; Bottom = 1080 }
+    Assert-True (Test-FullscreenRect @{ Left = 0; Top = 0; Right = 1920; Bottom = 1080 } $monitor) 'exact cover is fullscreen'
+    Assert-True (Test-FullscreenRect @{ Left = -2; Top = -2; Right = 1922; Bottom = 1082 } $monitor) 'overshoot is fullscreen'
+    Assert-True (Test-FullscreenRect @{ Left = 1; Top = 1; Right = 1919; Bottom = 1079 } $monitor) 'within tolerance is fullscreen'
+    Assert-True (!(Test-FullscreenRect @{ Left = 0; Top = 0; Right = 1920; Bottom = 1040 } $monitor)) 'maximized above taskbar is not fullscreen'
+    Assert-True (!(Test-FullscreenRect @{ Left = 100; Top = 100; Right = 1200; Bottom = 800 } $monitor)) 'windowed app is not fullscreen'
+    $secondMonitor = @{ Left = 1920; Top = -200; Right = 3840; Bottom = 880 }
+    Assert-True (Test-FullscreenRect @{ Left = 1920; Top = -200; Right = 3840; Bottom = 880 } $secondMonitor) 'second monitor offset fullscreen'
+    Assert-True (!(Test-FullscreenRect @{ Left = 1920; Top = -200; Right = 3840; Bottom = 840 } $secondMonitor)) 'second monitor maximized is not fullscreen'
+    Assert-True (!(Test-FullscreenRect $null $monitor)) 'null window rect is not fullscreen'
+    Assert-True (!(Test-FullscreenRect $monitor $null)) 'null monitor rect is not fullscreen'
+    $blueTheme = Get-WidgetTheme $true $true
+    Assert-Equal 'Blue' $blueTheme.Mode 'pinned over fullscreen uses blue background'
+    Assert-Equal '#0F3568' $blueTheme.Background 'blue background is deep navy'
+    Assert-Equal '#F9FAFC' $blueTheme.Text 'blue mode keeps white text'
+    Assert-Equal 'Transparent' (Get-WidgetTheme $true $false).Mode 'pinned without fullscreen stays transparent'
+    Assert-Equal 'Transparent' (Get-WidgetTheme $false $true).Mode 'unpinned over fullscreen stays transparent'
+    Assert-Equal 'Transparent' (Get-WidgetTheme $false $false).Mode 'unpinned windowed stays transparent'
+    Assert-True ($blueTheme.Track -ne $blueTheme.Background) 'blue mode track discernible from background'
+    Assert-True ((Get-QuotaGuideText).Contains('深蓝色背景')) 'guide mentions fullscreen blue background'
+    $widgetThemeText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Widget.ps1'))
+    Assert-True ($widgetThemeText.Contains('Test-FullscreenRect')) 'widget checks fullscreen rect'
+    Assert-True ($widgetThemeText.Contains('Get-WidgetTheme')) 'widget applies theme by mode'
+    Assert-True ($widgetThemeText.Contains('Shell_TrayWnd')) 'widget excludes taskbar from fullscreen'
+
     # ---- Widget -Check stays compatible end to end ----
     $f7 = New-Fixture
     $null = Write-Session $f7 'a.jsonl' @(
