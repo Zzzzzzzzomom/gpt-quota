@@ -33,7 +33,7 @@ internal static class Setup
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Codex Quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "Quota", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         finally { try { Directory.Delete(temp, true); } catch (IOException) { } }

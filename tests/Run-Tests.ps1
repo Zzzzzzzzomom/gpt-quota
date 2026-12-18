@@ -1,4 +1,4 @@
-﻿# Codex Quota tests. Pure PowerShell assertions, no Pester dependency.
+﻿# Quota tests. Pure PowerShell assertions, no Pester dependency.
 # Run with Windows PowerShell 5.1 or PowerShell 7:
 #   powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
 $ErrorActionPreference = 'Stop'
@@ -371,7 +371,7 @@ try {
     Assert-Equal 10080 $usage.Limits.primary.window_minutes 'muse weekly window is 7 days'
     Assert-True (!$usage.IsStale) 'muse fresh data not stale'
     $display = Format-MuseQuotaDisplay $usage $now
-    Assert-Equal 'Muse Quota  /  本周额度' $display.Heading 'muse heading'
+    Assert-Equal 'Quota  /  Muse 本周额度' $display.Heading 'muse heading'
     Assert-Equal '剩 48%' $display.TotalText 'muse big remaining'
     Assert-Equal '本周已用 52%' $display.DetailsText 'muse used line'
     Assert-Equal '额外 Token  31B' $display.MonthLabel 'muse additional balance label'
@@ -462,7 +462,32 @@ try {
     Assert-True ($widgetText.Contains('GetForegroundWindow')) 'widget polls foreground window'
     Assert-True ($widgetText.Contains('自动识别软件')) 'widget has auto-detect menu item'
     Assert-True ($widgetText.Contains('手动显示 Muse')) 'widget has manual Muse menu item'
-    Assert-True ($widgetText.Contains("`$window.Text = 'Codex Quota'")) 'widget window title stays Codex Quota'
+    Assert-True ($widgetText.Contains("`$window.Text = 'Quota'")) 'widget window title is Quota in both modes'
+    Assert-True ($widgetText.Contains('Quota  /  Codex 今日 Token')) 'codex heading brand first'
+    Assert-True ($widgetText.Contains('退出 Quota')) 'menu exit item renamed'
+    Assert-True ($widgetText.Contains("`$tray.Text = 'Quota'")) 'tray text renamed'
+
+    # ---- Rename to Quota: visible names change, internal ids stay ----
+    $installText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Install.ps1'))
+    Assert-True ($installText.Contains("DisplayName = 'Quota'")) 'uninstall list name is Quota'
+    Assert-True ($installText.Contains("'Quota.lnk'")) 'start menu shortcut is Quota.lnk'
+    Assert-True ($installText.Contains("'Codex Quota.lnk'")) 'install cleans old Codex Quota shortcut'
+    Assert-True ($installText.Contains("'GPT quota.lnk'")) 'install cleans old GPT quota shortcut'
+    Assert-True ($installText.Contains("'GPT quota.exe'")) 'exe name kept for upgrade compatibility'
+    Assert-True ($installText.Contains("Join-Path `$env:LOCALAPPDATA 'GPT quota'")) 'install directory kept'
+    Assert-True ($installText.Contains('Uninstall\GPTQuota')) 'registry key kept'
+    $updateText = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Update.ps1'))
+    Assert-True ($updateText.Contains("FindWindow(`$null, 'Quota')")) 'update finds window by new title'
+    Assert-True ($updateText.Contains("FindWindow(`$null, 'Codex Quota')")) 'update still finds pre-rename window'
+    Assert-True ($updateText.Contains('GPT-quota-Setup.exe')) 'release asset name kept'
+    Assert-True ($widgetText.Contains('Local\GPTQuota')) 'mutex name kept'
+    $launcherCs = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Launcher.cs'))
+    Assert-True ($launcherCs.Contains('"Quota"')) 'launcher dialog title renamed'
+    Assert-True (!$launcherCs.Contains('Codex Quota')) 'launcher has no old visible name'
+    $setupCs = [IO.File]::ReadAllText((Join-Path (Join-Path $repoRoot 'src') 'Setup.cs'))
+    Assert-True (!$setupCs.Contains('Codex Quota')) 'setup has no old visible name'
+    $readmeText = [IO.File]::ReadAllText((Join-Path $repoRoot 'README.md'))
+    Assert-True ($readmeText.StartsWith('# Quota')) 'readme title renamed'
 
     # ---- Widget -Check stays compatible end to end ----
     $f7 = New-Fixture

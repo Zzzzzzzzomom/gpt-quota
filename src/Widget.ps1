@@ -67,10 +67,10 @@ public sealed class WidgetLink : Button
 }
 "@
     $window = New-Object Windows.Forms.Form
-    # Title stays 'Codex Quota' in both modes: Update.ps1 locates the
-    # window by this title to close it during an update. Only the heading
-    # label and tray text switch between Codex and Muse.
-    $window.Text = 'Codex Quota'
+    # Title stays 'Quota' in both modes: Update.ps1 locates the window by
+    # this title (or the pre-rename 'Codex Quota') to close it during an
+    # update. Only the heading label switches between Codex and Muse.
+    $window.Text = 'Quota'
     $window.ClientSize = [Drawing.Size]::new(360, 410)
     $window.FormBorderStyle = 'None'
     $window.ShowInTaskbar = $false
@@ -103,7 +103,7 @@ public sealed class WidgetLink : Button
         $label
     }
 
-    $heading = New-WidgetLabel 'Codex Quota  /  今日 Token' 20 16 320 25 10 $muted Bold
+    $heading = New-WidgetLabel 'Quota  /  Codex 今日 Token' 20 16 320 25 10 $muted Bold
     $heading.Cursor = [Windows.Forms.Cursors]::SizeAll
     $drag = @{ Offset = [Drawing.Size]::Empty }
     $heading.Add_MouseDown({
@@ -145,14 +145,14 @@ public sealed class WidgetLink : Button
     $updateItem.Add_Click({
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Update.ps1') + '" -Interactive')
     })
-    $closeItem = $widgetMenu.Items.Add('退出 Codex Quota')
+    $closeItem = $widgetMenu.Items.Add('退出 Quota')
     $closeItem.Add_Click({ $window.Close() })
     $heading.ContextMenuStrip = $widgetMenu
 
     $trayIcon = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $PSScriptRoot 'GPT quota.exe'))
     $tray = [Windows.Forms.NotifyIcon]::new()
     $tray.Icon = $trayIcon
-    $tray.Text = 'Codex Quota'
+    $tray.Text = 'Quota'
     $tray.ContextMenuStrip = $widgetMenu
     $tray.Add_MouseDoubleClick({
         param($sender, $event)
@@ -215,11 +215,11 @@ public sealed class WidgetLink : Button
 
     function Clear-ProviderDisplay {
         param([string]$Provider)
-        $tray.Text = "$Provider Quota"
+        $tray.Text = 'Quota'
         $totalLabel.Text = '—'
         $recordLabel.Text = ''
         if ($Provider -eq 'Muse') {
-            $heading.Text = 'Muse Quota  /  本周额度'
+            $heading.Text = 'Quota  /  Muse 本周额度'
             $quotaHeading.Text = 'Muse 剩余额度'
             $details.Text = '正在读取 Muse 额度…'
             $monthLabel.Text = '额外 Token  —'
@@ -229,7 +229,7 @@ public sealed class WidgetLink : Button
             $usageLink.Text = '等待 Muse 同步额度'
             $usageLink.Cursor = [Windows.Forms.Cursors]::Default
         } else {
-            $heading.Text = 'Codex Quota  /  今日 Token'
+            $heading.Text = 'Quota  /  Codex 今日 Token'
             $quotaHeading.Text = 'Codex 剩余额度'
             $details.Text = '正在读取本机记录…'
             $monthLabel.Text = '本月累计  —'
@@ -311,7 +311,7 @@ public sealed class WidgetLink : Button
                         $usageLink.Cursor = [Windows.Forms.Cursors]::Default
                         $state.NextRefresh = [datetime]::Now.AddSeconds(60)
                     } else {
-                        $heading.Text = 'Codex Quota  /  今日 Token'
+                        $heading.Text = 'Quota  /  Codex 今日 Token'
                         $quotaHeading.Text = 'Codex 剩余额度'
                         $totalLabel.Text = '—'
                         $details.Text = '今天暂无本机 token 记录'
