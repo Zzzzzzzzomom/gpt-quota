@@ -385,8 +385,8 @@ public sealed class WidgetLink : Button
         $Row.Fill.BackColor = $accent
         if ($ColorName -eq 'Red') {
             $Row.Fill.BackColor = [Drawing.Color]::FromArgb(220, 38, 38)
-        } elseif ($ColorName -eq 'Orange') {
-            $Row.Fill.BackColor = [Drawing.Color]::FromArgb(217, 119, 6)
+        } elseif ($ColorName -eq 'Yellow') {
+            $Row.Fill.BackColor = [Drawing.Color]::FromArgb(234, 179, 8)
         }
         $Row.Fill.Width = 0
         if (!$Expired -and $null -ne $Remaining) {

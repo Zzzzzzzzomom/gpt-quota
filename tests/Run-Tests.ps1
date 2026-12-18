@@ -104,9 +104,11 @@ try {
     Assert-Equal '100%' (Format-RemainingPercent 100) 'remaining full'
     Assert-Equal 'Red' (Get-QuotaColorName 10) 'color at 10 percent'
     Assert-Equal 'Red' (Get-QuotaColorName 0) 'color at 0 percent'
-    Assert-Equal 'Orange' (Get-QuotaColorName 10.1) 'color just above 10'
-    Assert-Equal 'Orange' (Get-QuotaColorName 25) 'color at 25 percent'
-    Assert-Equal 'Green' (Get-QuotaColorName 25.1) 'color just above 25'
+    Assert-Equal 'Yellow' (Get-QuotaColorName 11) 'color at 11 percent'
+    Assert-Equal 'Yellow' (Get-QuotaColorName 20) 'color at 20 percent'
+    Assert-Equal 'Green' (Get-QuotaColorName 21) 'color at 21 percent'
+    Assert-Equal 'Yellow' (Get-QuotaColorName 10.1) 'color just above 10'
+    Assert-Equal 'Green' (Get-QuotaColorName 20.1) 'color just above 20'
     Assert-Equal 'Green' (Get-QuotaColorName 80) 'color healthy'
 
     # ---- Sorting quota rows by window length, not slot ----
