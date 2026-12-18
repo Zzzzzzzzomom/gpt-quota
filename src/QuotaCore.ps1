@@ -273,7 +273,7 @@ function Get-QuotaColorName {
     param([double]$Remaining)
     $value = [Math]::Min(100.0, [Math]::Max(0.0, $Remaining))
     if ($value -le 10) { return 'Red' }
-    if ($value -le 20) { return 'Yellow' }
+    if ($value -le 20) { return 'Orange' }
     return 'Green'
 }
 
