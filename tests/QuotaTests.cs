@@ -571,7 +571,7 @@ internal static class QuotaTests
         foreach (string section in new[]
         {
             "自动识别", "Codex", "Muse", "复制 Muse 同步指令",
-            "每 30 分钟", "不会开机自启", "不会自动打开 ChatGPT", "深蓝色背景"
+            "每 30 分钟", "不会开机自启", "不会自动打开 ChatGPT", "浅灰色背景"
         })
             True(guide.Contains(section), "guide mentions " + section);
 
@@ -641,17 +641,19 @@ internal static class QuotaTests
             "null window rect is not fullscreen");
         True(!ProviderDetection.IsFullscreenRect(monitor, null),
             "null monitor rect is not fullscreen");
-        WidgetTheme blue = ProviderDetection.Theme(true, true);
-        Eq("Blue", blue.Mode, "pinned over fullscreen uses blue background");
-        Eq("#0F3568", blue.Background, "blue background is deep navy");
-        Eq("#F9FAFC", blue.Text, "blue mode keeps white text");
-        Eq("Transparent", ProviderDetection.Theme(true, false).Mode,
-            "pinned without fullscreen stays transparent");
+        WidgetTheme gray = ProviderDetection.Theme(true, true);
+        Eq("Gray", gray.Mode, "pinned over fullscreen uses gray background");
+        Eq("#E9ECEF", gray.Background, "pinned background is light gray");
+        Eq("#1F2937", gray.Text, "gray mode uses dark text");
+        Eq("Gray", ProviderDetection.Theme(true, false).Mode,
+            "pinned without fullscreen still uses gray background");
         Eq("Transparent", ProviderDetection.Theme(false, true).Mode,
             "unpinned over fullscreen stays transparent");
         Eq("Transparent", ProviderDetection.Theme(false, false).Mode,
             "unpinned windowed stays transparent");
-        True(blue.Track != blue.Background, "blue mode track discernible");
+        True(gray.Track != gray.Background, "gray mode track discernible");
+        True(gray.Muted != gray.Background && gray.Link != gray.Background,
+            "gray mode muted and link discernible");
 
         // ---- Updater pure logic ----
         True(UpdateLogic.IsNewer("1.1.6", "v1.2.0"), "update 1.2.0 newer than 1.1.6");
@@ -685,6 +687,6 @@ internal static class QuotaTests
             "failure text verify");
         True(UpdateLogic.FailureText("install",
             new IOException("boom")).Contains("安装失败"), "failure text install");
-        Eq("1.2.0", QuotaVersion.Current, "version is 1.2.0");
+        Eq("1.2.1", QuotaVersion.Current, "version is 1.2.1");
     }
 }
