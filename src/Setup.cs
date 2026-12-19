@@ -17,12 +17,12 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Quota Setup")]
 [assembly: AssemblyProduct("Quota")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 internal static class Setup
 {
-    private const string Version = "1.2.0";
+    private const string Version = "1.2.1";
     private const string InstallDirectoryName = "GPT quota";
     private const string ExeName = "GPT quota.exe";
 

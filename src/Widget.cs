@@ -20,8 +20,8 @@ using Quota;
 
 [assembly: AssemblyTitle("Quota")]
 [assembly: AssemblyProduct("Quota")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 internal static class Program
 {
@@ -307,7 +307,6 @@ internal sealed class WidgetForm : Form
     private string mode = "Auto";
     private string linkAction = "None";
     private IntPtr lastForeground = IntPtr.Zero;
-    private bool foregroundFullscreen;
     private string backgroundMode;
     private int refreshGeneration;
     private bool refreshRunning;
@@ -505,19 +504,18 @@ internal sealed class WidgetForm : Form
         return label;
     }
 
-    // Transparent normally; deep blue panel only while pinned over a
-    // fullscreen app. Switching the TransparencyKey off before painting
-    // the blue background (and back on after restoring Fuchsia) avoids
+    // Transparent normally; light gray panel with dark text while
+    // pinned on top. Switching the TransparencyKey off before painting
+    // the gray background (and back on after restoring Fuchsia) avoids
     // magenta fringes.
     private void ApplyTheme()
     {
-        WidgetTheme theme = ProviderDetection.Theme(settings.TopMost,
-            foregroundFullscreen);
+        WidgetTheme theme = ProviderDetection.Theme(settings.TopMost, false);
         if (backgroundMode == theme.Mode) return;
         backgroundMode = theme.Mode;
         Color textColor = ColorTranslator.FromHtml(theme.Text);
         Color mutedColor = ColorTranslator.FromHtml(theme.Muted);
-        if (theme.Mode == "Blue")
+        if (theme.Mode == "Gray")
         {
             TransparencyKey = Color.Empty;
             BackColor = ColorTranslator.FromHtml(theme.Background);
@@ -548,44 +546,11 @@ internal sealed class WidgetForm : Form
         Update();
     }
 
-    // Runs on the existing 750 ms tick: a fullscreen enter/exit keeps
-    // the same window handle, so the rectangle is checked every tick
-    // while process detection stays handle-gated.
-    private void UpdateForegroundFullscreen(IntPtr handle)
-    {
-        bool fullscreen = false;
-        try
-        {
-            if (handle != IntPtr.Zero && handle != Handle)
-            {
-                string className = NativeWindow.ClassName(handle);
-                if (className != "Progman" && className != "WorkerW" &&
-                    className != "Shell_TrayWnd" &&
-                    className != "Shell_SecondaryTrayWnd")
-                {
-                    Rectangle rect = NativeWindow.Rect(handle);
-                    Rectangle bounds = Screen.FromHandle(handle).Bounds;
-                    fullscreen = ProviderDetection.IsFullscreenRect(
-                        new RectEdges(rect.Left, rect.Top, rect.Right, rect.Bottom),
-                        new RectEdges(bounds.Left, bounds.Top, bounds.Right,
-                            bounds.Bottom));
-                }
-            }
-        }
-        catch { fullscreen = false; }
-        if (fullscreen != foregroundFullscreen)
-        {
-            foregroundFullscreen = fullscreen;
-            ApplyTheme();
-        }
-    }
-
     private void OnTick(object sender, EventArgs e)
     {
         try
         {
             IntPtr handle = NativeWindow.ForegroundHandle();
-            UpdateForegroundFullscreen(handle);
             if (mode == "Auto" && handle != IntPtr.Zero &&
                 handle != lastForeground)
             {
